@@ -657,17 +657,23 @@ body.hide-resolved .crit-live-comment-row-wrap:has(.resolved-card) {
 
 
 /* ============================================================
- * Phone UX (fork: abhirup-dev/crit). Everything is inside
+ * Phone UX (fork: abhirup-dev/crit). Everything below is inside
  * @media (max-width: 760px); desktop is unaffected.
  * Views, set on <html> by live-mode.js: (none) = page,
- * .crit-phone-list (thread list drawer), .crit-phone-thread (one thread
- * as a bottom sheet). .crit-phone-typing while a text box in the sheet has
- * focus (keyboard up). A new-pin composer uses :has(.crit-live-composer).
+ * .crit-phone-list (comment list drawer), .crit-phone-thread (one thread as
+ * a bottom sheet). .crit-phone-typing while a text box in the panel has focus.
+ * html[data-crit-mode] mirrors Browse ("navigate") / Comment ("pin").
+ * A new-pin composer uses :has(.crit-live-composer).
+ *
+ * Scales (phone only): type 12 meta / 13 label / 15 body / 16 title / 16 input,
+ * weights 400 + 600, Inter everywhere; spacing 4 8 12 16; radius 8 / 16 / pill;
+ * hit areas >= 44px with smaller visuals.
  * ============================================================ */
 #critPhoneBar,
 #critPhoneThreadBar,
 #critPhoneBackdrop,
-#critPhoneReplyStub { display: none; }
+#critPhoneReplyStub,
+#critPhoneToast { display: none; }
 
 @keyframes crit-phone-in-up { from { transform: translateY(100%); } to { transform: none; } }
 @keyframes crit-phone-in-right { from { transform: translateX(100%); } to { transform: none; } }
@@ -675,26 +681,37 @@ body.hide-resolved .crit-live-comment-row-wrap:has(.resolved-card) {
 
 @media (max-width: 760px) {
   :root {
-    --crit-phone-bar: 56px;
-    --crit-phone-head: var(--crit-header-height, 55px);
+    --cp-bar: 52px;
+    --cp-head: var(--crit-header-height, 55px);
+    --cp-font: var(--crit-font-body, Inter, system-ui, sans-serif);
+    --cp-fg: var(--crit-fg-primary);
+    --cp-fg2: var(--crit-fg-secondary);
+    --cp-accent: var(--crit-brand-cta, var(--crit-brand));
+    --cp-on-accent: var(--crit-fg-on-brand, #fff);
+    --cp-line: var(--crit-border, rgba(127, 127, 127, .25));
+    --cp-surface: var(--crit-bg-page);
+    --cp-tint: var(--crit-brand-subtle);
+    --cp-meta: 400 12px/16px var(--cp-font);
+    --cp-label: 600 13px/18px var(--cp-font);
+    --cp-body: 400 15px/23px var(--cp-font);
+    --cp-title: 600 16px/22px var(--cp-font);
+    --cp-input: 400 16px/24px var(--cp-font);
   }
   html.crit-mode-live, html.crit-mode-live body { overflow-x: hidden !important; max-width: 100vw !important; }
+  #critPhoneBar, #critPhoneBar *, #critPhoneThreadBar, #critPhoneThreadBar *,
+  #critPhoneReplyStub, #critPhoneToast { font-family: var(--cp-font); }
 
   /* ---- Page: the frame fills the screen at device width ---- */
-  .crit-mode-live .main-layout {
-    height: calc(100dvh - var(--crit-phone-head)) !important;
-    overflow: hidden !important;
-  }
+  .crit-mode-live .main-layout { height: calc(100dvh - var(--cp-head)) !important; overflow: hidden !important; }
   .crit-mode-live #critLivePane {
-    flex: 1 1 auto !important; min-height: 0 !important; height: auto !important;
-    padding-bottom: var(--crit-phone-bar) !important;
+    position: relative; flex: 1 1 auto !important; min-height: 0 !important; height: auto !important;
+    padding-bottom: var(--cp-bar) !important;
   }
   .crit-mode-live #liveModeHint,
   .crit-mode-live #critLiveResizer,
   .crit-mode-live #commentsPanelResizer { display: none !important; }
   .crit-mode-live .crit-live-iframe-pane-inner {
-    width: 100% !important; height: 100% !important;
-    padding: 0 !important; margin: 0 !important; overflow: hidden !important;
+    width: 100% !important; height: 100% !important; padding: 0 !important; margin: 0 !important; overflow: hidden !important;
   }
   /* crit sizes the frame inline from the viewport preset; on a phone the phone is the viewport */
   .crit-mode-live #critLiveFrame,
@@ -702,46 +719,72 @@ body.hide-resolved .crit-live-comment-row-wrap:has(.resolved-card) {
     width: 100% !important; height: 100% !important;
     margin: 0 !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important;
   }
+  /* Comment mode: a thin accent ring says "taps here make comments" */
+  html[data-crit-mode="pin"].crit-mode-live #critLivePane::after {
+    content: ""; position: absolute; inset: 0 0 var(--cp-bar) 0; z-index: 5; pointer-events: none;
+    box-shadow: inset 0 0 0 2px var(--cp-accent);
+  }
 
-  /* ---- Header: one row, nothing wraps ---- */
-  .crit-mode-live .header { gap: 4px !important; padding-left: 8px !important; padding-right: 8px !important; }
+  /* ---- Header: one row that fits 320px; Finish never shrinks ---- */
+  .crit-mode-live .header { gap: 8px !important; padding: 0 8px !important; flex-wrap: nowrap !important; }
   .crit-mode-live .header, .crit-mode-live .header * { white-space: nowrap !important; }
-  .crit-mode-live .header-right { gap: 4px !important; min-width: 0 !important; }
-  /* stock crit hides the Browse/Comment toggle on narrow screens; a phone needs it to pin */
-  .crit-mode-live #liveModeToggle { display: inline-flex !important; }
-  .crit-mode-live #liveModeToggle button { padding: 6px 8px !important; font-size: 13px !important; }
-  .crit-mode-live #liveModeToggle kbd,
+  .crit-mode-live .header-left { min-width: 0 !important; flex: 0 1 auto !important; overflow: hidden !important; }
+  .crit-mode-live .header-right { gap: 8px !important; min-width: 0 !important; flex: 0 0 auto !important; margin-left: auto !important; }
+  .crit-mode-live #liveRoundCounter,
+  .crit-mode-live #headerNotify,
   .crit-mode-live #liveRouteChip,
-  .crit-mode-live #commentNavGroup { display: none !important; }
-  .crit-mode-live #liveRoundCounter { font-size: 12px !important; }
-  .crit-mode-live #finishBtn { font-size: 0 !important; padding: 8px 10px !important; flex: none !important; }
-  .crit-mode-live #finishBtn::after { content: "Finish"; font-size: 13px; }
+  .crit-mode-live #commentNavGroup,
+  .crit-mode-live #liveModeToggle kbd { display: none !important; }
+  /* stock crit hides the Browse/Comment toggle on narrow screens; a phone needs it to pin */
+  .crit-mode-live #liveModeToggle {
+    display: inline-flex !important; padding: 2px !important; gap: 2px !important;
+    border-radius: 10px !important; border: 1px solid var(--cp-line) !important; background: transparent !important;
+  }
+  .crit-mode-live #liveModeToggle .toggle-btn {
+    height: 32px !important; padding: 0 12px !important; border: 0 !important; border-radius: 8px !important;
+    font: var(--cp-label) !important; color: var(--cp-fg2) !important; background: transparent !important; box-shadow: none !important;
+  }
+  .crit-mode-live #liveModeToggle .toggle-btn.active { background: var(--cp-accent) !important; color: var(--cp-on-accent) !important; }
+  .crit-mode-live #liveModeToggle .toggle-btn span { font: inherit !important; color: inherit !important; }
+  .crit-mode-live #settingsToggle { min-width: 40px !important; min-height: 44px !important; padding: 0 !important; }
+  /* label comes from data-phone-label (Finish / Approve), synced from stock's own text */
+  .crit-mode-live #finishBtn {
+    flex: 0 0 auto !important; height: 36px !important; padding: 0 14px !important; border-radius: 8px !important;
+    font-size: 0 !important;
+  }
+  .crit-mode-live #finishBtn::after { content: attr(data-phone-label); font: var(--cp-label); }
 
-  /* ---- Bottom bar: entry point to threads ---- */
+  /* ---- Bottom bar: comments entry + mode hint ---- */
   .crit-mode-live #critPhoneBar {
-    display: flex; align-items: center; gap: 8px;
+    display: flex; align-items: center; gap: 12px;
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
-    height: var(--crit-phone-bar);
-    padding: 0 12px env(safe-area-inset-bottom);
-    background: var(--crit-bg-page);
-    border-top: 1px solid var(--crit-border, rgba(127, 127, 127, .25));
+    height: var(--cp-bar); padding: 0 12px;
+    background: var(--cp-surface); border-top: 1px solid var(--cp-line);
   }
   #critPhoneBar .crit-phone-threads {
-    display: inline-flex; align-items: center; gap: 8px;
-    min-height: 44px; padding: 0 16px; border-radius: 22px;
-    border: 1px solid var(--crit-border, rgba(127, 127, 127, .3));
-    background: var(--crit-bg-card); color: var(--crit-fg-primary);
-    font: 600 14px/1 var(--crit-font-sans, system-ui, sans-serif);
+    display: inline-flex; align-items: baseline; gap: 6px; flex: none;
+    min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--cp-fg);
+    align-items: center;
   }
-  #critPhoneBar .crit-phone-count {
-    min-width: 20px; padding: 2px 6px; border-radius: 10px; text-align: center;
-    background: var(--crit-bg-elevated); font-size: 12px;
-  }
+  #critPhoneBar .crit-phone-threads b { font: 600 15px/20px var(--cp-font); }
+  #critPhoneBar .crit-phone-sub { font: 400 13px/18px var(--cp-font); color: var(--cp-fg2); }
   #critPhoneBar .crit-phone-new {
-    padding: 3px 8px; border-radius: 10px;
-    background: var(--crit-brand, #2960bc); color: var(--crit-fg-on-brand, #fff); font-size: 12px;
+    padding: 2px 8px; border-radius: 999px; font: var(--cp-label); font-size: 12px;
+    background: var(--cp-accent); color: var(--cp-on-accent);
   }
   #critPhoneBar .crit-phone-new[hidden] { display: none; }
+  #critPhoneBar .crit-phone-hint {
+    flex: 1 1 auto; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font: var(--cp-meta); color: var(--cp-fg2);
+  }
+  /* mode-switch toast, above the bar */
+  html.crit-mode-live #critPhoneToast {
+    display: block; position: fixed; left: 50%; bottom: calc(var(--cp-bar) + 12px); z-index: 45;
+    transform: translateX(-50%); padding: 7px 14px; border-radius: 999px; white-space: nowrap;
+    font: var(--cp-label); background: var(--cp-fg); color: var(--cp-surface);
+    opacity: 0; pointer-events: none; transition: opacity .2s ease;
+  }
+  html.crit-mode-live #critPhoneToast.show { opacity: 1; }
 
   /* ---- Panel: hidden on the page view; each view places it ---- */
   .crit-mode-live #commentsPanel {
@@ -750,143 +793,235 @@ body.hide-resolved .crit-live-comment-row-wrap:has(.resolved-card) {
     margin: 0 !important; min-width: 0 !important; max-width: none !important;
     flex-direction: column !important; overflow: hidden !important;
     visibility: visible !important; opacity: 1 !important; transform: none !important;
-    background: var(--crit-bg-page) !important;
+    background: var(--cp-surface) !important;
   }
   .crit-mode-live #commentsPanel > .comments-panel-header,
   .crit-mode-live #commentsPanel > .comments-panel-body { width: auto !important; max-width: 100% !important; min-width: 0 !important; }
   .crit-mode-live .comments-panel-close,
-  .crit-mode-live .comments-panel-expand-all { display: none !important; }
+  .crit-mode-live .comments-panel-expand-all,
+  .crit-mode-live #commentsPanel .comments-panel-file-name,
+  .crit-mode-live #commentsPanel .comments-panel-count-badge,
+  .crit-mode-live #commentsPanel .comment-collapse-btn,
+  .crit-mode-live #commentsPanel .comment-round-badge { display: none !important; }
   .crit-mode-live .comments-panel-body {
-    flex: 1 1 auto !important; min-height: 0 !important;
-    overflow-y: auto !important; overscroll-behavior: contain;
+    flex: 1 1 auto !important; min-height: 0 !important; overflow-y: auto !important; overscroll-behavior: contain;
+    background: var(--cp-surface) !important;
   }
   html.crit-phone-list #critPhoneBackdrop,
   html.crit-phone-thread #critPhoneBackdrop {
     display: block; position: fixed; inset: 0; z-index: 35;
     background: rgba(0, 0, 0, .3); animation: crit-phone-fade .2s ease;
   }
+  /* one flat surface: no nested card boxes or tinted slabs */
+  .crit-mode-live #commentsPanel .panel-comment-block { padding: 0 !important; margin: 0 !important; }
+  .crit-mode-live #commentsPanel .comment-card {
+    margin: 0 !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important;
+    background: var(--cp-surface) !important;
+  }
+  .crit-mode-live #commentsPanel .comment-header {
+    padding: 12px 16px 0 !important; background: none !important; border: 0 !important; min-height: 0 !important;
+  }
+  .crit-mode-live #commentsPanel .comment-body,
+  .crit-mode-live #commentsPanel .reply-body { font: var(--cp-body) !important; color: var(--cp-fg) !important; }
+  .crit-mode-live #commentsPanel :is(.comment-body, .reply-body) :is(strong, b) { font-weight: 600 !important; }
+  .crit-mode-live #commentsPanel :is(.comment-body, .reply-body) p { margin: 0 0 8px !important; }
+  .crit-mode-live #commentsPanel :is(.comment-body, .reply-body) p:last-child { margin-bottom: 0 !important; }
+  .crit-mode-live #commentsPanel :is(.comment-time, .reply-time) { font: var(--cp-meta) !important; color: var(--cp-fg2) !important; }
+  /* pin number circle, same look as the markers on the page */
+  .crit-mode-live #commentsPanel [data-phone-pin]::before,
+  #critPhoneThreadBar .crit-phone-pin {
+    content: attr(data-phone-pin); flex: none;
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 22px; height: 22px; border-radius: 50%;
+    font: 600 12px/1 var(--cp-font); background: var(--cp-accent); color: var(--cp-on-accent);
+  }
 
-  /* ---- List view: drawer from the right with compact rows ---- */
+  /* ---- List view: drawer from the right, rows = pin · element · excerpt · meta ---- */
   html.crit-mode-live.crit-phone-list #commentsPanel {
     display: flex !important;
-    top: var(--crit-phone-head) !important; right: 0 !important; bottom: 0 !important; left: auto !important;
-    width: min(88vw, 360px) !important; height: auto !important;
-    border-radius: 14px 0 0 14px !important;
-    box-shadow: -6px 0 24px rgba(0, 0, 0, .2) !important;
+    top: var(--cp-head) !important; right: 0 !important; bottom: 0 !important; left: auto !important;
+    width: min(88vw, 380px) !important; height: auto !important;
+    border-radius: 16px 0 0 16px !important; box-shadow: -6px 0 24px rgba(0, 0, 0, .2) !important;
     animation: crit-phone-in-right .22s ease;
   }
-  html.crit-phone-list #commentsPanel .comments-panel-file-name { display: none !important; }
-  html.crit-phone-list #commentsPanel .panel-replies,
+  html.crit-phone-list #commentsPanel > .comments-panel-header {
+    padding: 16px 16px 12px !important; border-bottom: 1px solid var(--cp-line) !important; background: none !important;
+  }
+  html.crit-phone-list #commentsPanel :is(.comments-panel-header-row1, .comments-panel-header-row2) { padding: 0 !important; }
+  html.crit-phone-list #commentsPanel .comments-panel-header-row2 { margin-top: 8px !important; }
+  html.crit-phone-list #commentsPanel .comments-panel-title { font: var(--cp-title) !important; color: var(--cp-fg) !important; }
+  html.crit-phone-list #commentsPanel .comments-filter-toggle { padding: 2px !important; border-radius: 10px !important; }
+  html.crit-phone-list #commentsPanel .comments-filter-toggle .toggle-btn {
+    height: 32px !important; padding: 0 12px !important; border-radius: 8px !important; font: var(--cp-label) !important;
+  }
+  html.crit-phone-list #commentsPanel .comments-filter-toggle .toggle-btn * { font: inherit !important; }
+  html.crit-phone-list #commentsPanel [data-comment-id] { border-bottom: 1px solid var(--cp-line); cursor: pointer; }
+  html.crit-phone-list #commentsPanel [data-comment-id][data-resolved="true"] { opacity: .6; }
+  html.crit-phone-list #commentsPanel .comment-card { padding: 0 0 12px !important; }
+  html.crit-phone-list #commentsPanel .comment-time,
+  html.crit-phone-list #commentsPanel .comment-actions,
   html.crit-phone-list #commentsPanel .comment-replies,
-  html.crit-phone-list #commentsPanel .crit-live-reply-composer,
-  html.crit-phone-list #commentsPanel .comment-actions { display: none !important; }
-  html.crit-phone-list #commentsPanel [data-comment-id] { cursor: pointer; }
+  html.crit-phone-list #commentsPanel .panel-replies,
+  html.crit-phone-list #commentsPanel .crit-live-reply-composer { display: none !important; }
+  html.crit-phone-list #commentsPanel .comment-header-left { gap: 10px !important; min-width: 0 !important; }
+  html.crit-phone-list #commentsPanel .crit-live-comment-chip {
+    padding: 0 !important; border: 0 !important; background: none !important; max-width: none !important;
+    font: 600 15px/20px var(--cp-font) !important; color: var(--cp-fg) !important;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
   html.crit-phone-list #commentsPanel .comment-body {
-    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+    padding: 4px 16px 0 48px !important; font: 400 13px/18px var(--cp-font) !important; color: var(--cp-fg2) !important;
+    display: -webkit-box !important; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden !important;
+  }
+  html.crit-phone-list #commentsPanel .comment-body * { font: inherit !important; color: inherit !important; margin: 0 !important; }
+  html.crit-phone-list #commentsPanel .comment-card[data-phone-meta]::after {
+    content: attr(data-phone-meta); display: block; padding: 4px 16px 0 48px; font: var(--cp-meta); color: var(--cp-fg2);
   }
 
   /* ---- Thread view: one thread as a bottom sheet ---- */
   html.crit-mode-live.crit-phone-thread #commentsPanel {
     display: flex !important;
     left: 0 !important; right: 0 !important; bottom: 0 !important; top: auto !important;
-    width: 100% !important; height: auto !important; max-height: 62dvh !important;
-    border-radius: 14px 14px 0 0 !important;
-    box-shadow: 0 -6px 24px rgba(0, 0, 0, .2) !important;
+    width: 100% !important; height: auto !important; max-height: 70dvh !important;
+    border-radius: 16px 16px 0 0 !important; box-shadow: 0 -6px 24px rgba(0, 0, 0, .2) !important;
     animation: crit-phone-in-up .22s ease;
   }
   html.crit-phone-thread #commentsPanel > .comments-panel-header,
-  html.crit-phone-thread #commentsPanel .comments-panel-file-name { display: none !important; }
+  html.crit-phone-thread #commentsPanel .crit-live-comment-chip,
+  html.crit-phone-thread #commentsPanel button.crit-live-comment-reply { display: none !important; }
+  /* root strip in the sheet reads "You  7:18 PM" (the pin circle is in the thread bar) */
+  html.crit-phone-thread #commentsPanel .comment-header-left[data-phone-pin]::before {
+    content: "You"; width: auto; height: auto; border-radius: 0; background: none;
+    font: var(--cp-label); color: var(--cp-fg);
+  }
+  html.crit-phone-thread #commentsPanel .comment-header-left { gap: 8px !important; align-items: baseline !important; }
+  /* resolved threads auto-collapse in stock crit; the sheet still shows the messages */
+  html.crit-phone-thread #commentsPanel .comment-card.collapsed .comment-body,
+  html.crit-phone-thread #commentsPanel .comment-card.collapsed .comment-replies { display: block !important; }
+
   html.crit-phone-thread #critPhoneThreadBar {
-    display: flex; align-items: center; gap: 4px; flex: none;
-    padding: 6px 6px 6px 4px; border-bottom: 1px solid var(--crit-border, rgba(127, 127, 127, .25));
+    display: flex; align-items: center; gap: 4px; flex: none; height: 52px; padding: 0 4px;
+    border-bottom: 1px solid var(--cp-line);
   }
   #critPhoneThreadBar button {
-    min-width: 44px; min-height: 44px; border: 0; border-radius: 10px; background: none;
-    color: var(--crit-fg-primary); font-size: 20px;
+    display: inline-flex; align-items: center; justify-content: center; flex: none;
+    width: 44px; height: 44px; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--cp-fg);
   }
-  #critPhoneThreadBar button:disabled { opacity: .4; }
-  #critPhoneThreadBar .crit-phone-back { flex: none; white-space: nowrap; font-size: 15px; font-weight: 600; padding: 0 8px; }
+  #critPhoneThreadBar button[data-act="prev"],
+  #critPhoneThreadBar button[data-act="next"] { width: 36px; color: var(--cp-fg2); }
+  #critPhoneThreadBar button:disabled { opacity: .35; }
+  #critPhoneThreadBar svg { width: 18px; height: 18px; }
+  #critPhoneThreadBar button[data-act="prev"] svg,
+  #critPhoneThreadBar button[data-act="next"] svg { width: 16px; height: 16px; }
   #critPhoneThreadBar .crit-phone-title {
-    flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    font-size: 15px; color: var(--crit-fg-secondary);
+    flex: 1 1 auto; min-width: 0; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font: 600 15px/20px var(--cp-font); color: var(--cp-fg);
   }
-  #critPhoneThreadBar .crit-phone-title b { color: var(--crit-fg-primary); margin-right: 4px; }
+  #critPhoneThreadBar .crit-phone-pin { margin-left: 2px; }
+  #critPhoneThreadBar .crit-phone-pos { flex: none; font: var(--cp-meta); color: var(--cp-fg2); padding: 0 2px; }
+
+  /* root comment: meta strip on white, body on a faint tint with an accent rule */
+  html.crit-phone-thread #commentsPanel .comment-header { align-items: center !important; }
+  html.crit-phone-thread #commentsPanel .comment-actions { gap: 0 !important; align-items: center !important; }
+  html.crit-phone-thread #commentsPanel .crit-live-comment-resolve {
+    height: 28px !important; padding: 0 10px !important; margin-right: 4px !important; border-radius: 999px !important;
+    border: 1px solid var(--cp-accent) !important; background: none !important;
+    font: var(--cp-label) !important; color: var(--cp-accent) !important; opacity: 1 !important;
+  }
+  html.crit-phone-thread #commentsPanel .crit-live-comment-resolve span { font: inherit !important; color: inherit !important; display: inline !important; }
+  html.crit-phone-thread #commentsPanel .crit-live-comment-resolve svg { width: 14px !important; height: 14px !important; }
+  .crit-mode-live #commentsPanel :is(.crit-live-comment-edit, .crit-live-comment-delete, .crit-live-reply-edit, .crit-live-reply-delete) {
+    width: 40px !important; height: 44px !important; min-width: 0 !important; min-height: 0 !important;
+    padding: 0 !important; color: var(--cp-fg2) !important; opacity: 1 !important; background: none !important;
+  }
+  .crit-mode-live #commentsPanel :is(.crit-live-comment-edit, .crit-live-comment-delete, .crit-live-reply-edit, .crit-live-reply-delete) svg {
+    width: 16px !important; height: 16px !important;
+  }
+  .crit-mode-live #commentsPanel :is(.crit-live-comment-delete, .crit-live-reply-delete) { margin-left: 8px !important; }
+  html.crit-phone-thread #commentsPanel .comment-card > .comment-body {
+    margin: 8px 16px 12px !important; padding: 10px 12px !important; border-radius: 8px !important;
+    background: var(--cp-tint) !important; border-left: 3px solid var(--cp-accent) !important;
+  }
+
+  /* replies: white rows, author as plain bold text, no actions on other people's replies */
+  .crit-mode-live #commentsPanel .comment-replies { background: none !important; border: 0 !important; padding: 0 !important; margin: 0 !important; }
+  .crit-mode-live #commentsPanel .comment-reply {
+    padding: 12px 16px !important; background: none !important; border: 0 !important; border-top: 1px solid var(--cp-line) !important;
+  }
+  .crit-mode-live #commentsPanel .reply-header { min-height: 0 !important; margin: 0 0 4px !important; align-items: center !important; }
+  .crit-mode-live #commentsPanel .reply-meta { gap: 8px !important; align-items: baseline !important; }
+  .crit-mode-live #commentsPanel .comment-author-badge {
+    padding: 0 !important; border: 0 !important; background: none !important;
+    font: var(--cp-label) !important; color: var(--cp-fg) !important;
+  }
+  .crit-mode-live #commentsPanel .reply-meta:not(:has(.comment-author-badge))::before {
+    content: "You"; font: var(--cp-label); color: var(--cp-fg);
+  }
+  .crit-mode-live #commentsPanel .comment-reply:has(.comment-author-badge) .reply-actions { display: none !important; }
+  .crit-mode-live #commentsPanel .reply-actions { margin: -12px -8px -12px 0 !important; }
+
   html.crit-phone-thread #critPhoneReplyStub {
-    display: block; flex: none; margin: 8px 12px calc(10px + env(safe-area-inset-bottom));
-    min-height: 44px; padding: 0 14px; border-radius: 22px; text-align: left;
-    border: 1px solid var(--crit-border, rgba(127, 127, 127, .35));
-    background: var(--crit-bg-card); color: var(--crit-fg-muted); font-size: 15px;
+    display: block; flex: none; margin: 8px 12px 12px;
+    min-height: 44px; padding: 0 16px; border-radius: 22px; text-align: left;
+    border: 1px solid var(--cp-line); background: var(--cp-surface);
+    font: 400 15px/20px var(--cp-font); color: var(--cp-fg2);
   }
   /* keyboard up: use all the height above it so the box being typed in stays visible */
-  html.crit-phone-typing.crit-phone-thread #commentsPanel { max-height: calc(100dvh - var(--crit-phone-head)) !important; }
+  html.crit-phone-typing.crit-phone-thread #commentsPanel { max-height: calc(100dvh - var(--cp-head)) !important; }
   html.crit-phone-typing #critPhoneReplyStub,
   html.crit-phone-thread.crit-phone-replying #critPhoneReplyStub { display: none !important; }
 
-  /* ---- New-pin composer: same sheet, composer only ---- */
+  /* ---- Composers (reply, edit, new pin): plain text area + text Cancel + accent primary ---- */
+  .crit-mode-live #commentsPanel :is(.crit-live-reply-composer, .crit-live-edit-composer) {
+    margin: 0 !important; padding: 0 !important; border: 0 !important; border-top: 1px solid var(--cp-line) !important;
+    border-radius: 0 !important; background: none !important; box-shadow: none !important;
+  }
+  .crit-mode-live #commentsPanel :is(.crit-live-reply-textarea, .crit-live-edit-textarea, .crit-live-composer-body) {
+    font: var(--cp-input) !important; /* below 16px mobile browsers zoom on focus */
+    color: var(--cp-fg) !important; min-height: 72px !important; padding: 12px 16px !important;
+    border: 0 !important; border-radius: 0 !important; background: none !important; box-shadow: none !important;
+  }
+  .crit-mode-live #commentsPanel :is(.crit-live-reply-actions, .crit-live-edit-actions, .crit-live-composer-actions) {
+    display: flex !important; justify-content: flex-end !important; gap: 8px !important;
+    padding: 4px 12px 12px !important; border: 0 !important; background: none !important;
+  }
+  .crit-mode-live #commentsPanel :is(.crit-live-reply-actions, .crit-live-edit-actions, .crit-live-composer-actions) .btn {
+    height: 40px !important; padding: 0 16px !important; border-radius: 8px !important;
+    font: 600 15px/1 var(--cp-font) !important; box-shadow: none !important;
+  }
+  .crit-mode-live #commentsPanel :is(.crit-live-reply-actions, .crit-live-edit-actions, .crit-live-composer-actions) .btn:not(.btn-primary) {
+    border: 0 !important; background: none !important; color: var(--cp-fg2) !important;
+  }
+  .crit-mode-live #commentsPanel :is(.crit-live-reply-actions, .crit-live-edit-actions, .crit-live-composer-actions) .btn-primary {
+    border: 0 !important; background: var(--cp-accent) !important; color: var(--cp-on-accent) !important;
+  }
+
   html.crit-mode-live #commentsPanel:has(.crit-live-composer) {
     display: flex !important;
     left: 0 !important; right: 0 !important; bottom: 0 !important; top: auto !important;
     width: 100% !important; height: auto !important; max-height: 60dvh !important;
-    border-radius: 14px 14px 0 0 !important;
-    box-shadow: 0 -6px 24px rgba(0, 0, 0, .2) !important;
+    border-radius: 16px 16px 0 0 !important; box-shadow: 0 -6px 24px rgba(0, 0, 0, .2) !important;
     animation: crit-phone-in-up .22s ease;
   }
-  html.crit-phone-typing #commentsPanel:has(.crit-live-composer) { max-height: calc(100dvh - var(--crit-phone-head)) !important; }
+  html.crit-phone-typing #commentsPanel:has(.crit-live-composer) { max-height: calc(100dvh - var(--cp-head)) !important; }
   .crit-mode-live #commentsPanel:has(.crit-live-composer) > .comments-panel-header,
   .crit-mode-live #commentsPanel:has(.crit-live-composer) > .comments-panel-body,
   .crit-mode-live #commentsPanel:has(.crit-live-composer) #critPhoneThreadBar,
   .crit-mode-live #commentsPanel:has(.crit-live-composer) #critPhoneReplyStub { display: none !important; }
-  .crit-mode-live .crit-live-composer-host:has(.crit-live-composer) {
-    padding: 10px 12px calc(10px + env(safe-area-inset-bottom)) !important; overflow-y: auto;
+  .crit-mode-live .crit-live-composer-host:has(.crit-live-composer) { padding: 0 !important; overflow-y: auto; }
+  .crit-mode-live .crit-live-composer {
+    margin: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important;
+    box-shadow: none !important; background: none !important;
   }
-  .crit-mode-live .crit-live-composer { margin: 0 !important; box-shadow: none !important; }
-  .crit-mode-live .crit-live-composer-body,
-  .crit-mode-live .crit-live-reply-textarea {
-    font-size: 16px !important; /* below 16px mobile browsers zoom on focus */
-    min-height: 64px !important;
+  .crit-mode-live .crit-live-composer-meta { padding: 16px 16px 0 !important; background: none !important; border: 0 !important; }
+  .crit-mode-live .crit-live-composer-chip {
+    display: block !important; max-width: 100% !important; padding: 0 !important; border: 0 !important; background: none !important;
+    font: var(--cp-label) !important; color: var(--cp-fg2) !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
+}
 
-  /* ---- Type scale (phone): 12 meta / 14-15 controls / 15 body / 16 title ---- */
-  .crit-mode-live #commentsPanel {
-    /* muted is 4.3:1 on the card header band; pull it toward fg (works for every palette) */
-    --crit-phone-meta: color-mix(in srgb, var(--crit-editor-fg-muted) 70%, var(--crit-editor-fg));
-  }
-  .crit-mode-live #commentsPanel .comment-body,
-  .crit-mode-live #commentsPanel .reply-body { font-size: 15px; line-height: 1.55; }
-  .crit-mode-live #commentsPanel .comment-body p,
-  .crit-mode-live #commentsPanel .reply-body p { margin: 0 0 .6em; }
-  .crit-mode-live #commentsPanel .comment-body p:last-child,
-  .crit-mode-live #commentsPanel .reply-body p:last-child { margin-bottom: 0; }
-  .crit-mode-live #commentsPanel .comment-header,
-  .crit-mode-live #commentsPanel .comment-time,
-  .crit-mode-live #commentsPanel .reply-time,
-  .crit-mode-live #commentsPanel .comment-round-badge,
-  .crit-mode-live #commentsPanel .crit-live-composer-meta { font-size: 12px; color: var(--crit-phone-meta); }
-  .crit-mode-live #commentsPanel .comment-header { padding: 8px 12px; }
-  .crit-mode-live #commentsPanel .comment-header-left { gap: 8px; }
-  .crit-mode-live #commentsPanel .crit-live-comment-chip { font-size: 12px; max-width: 26ch; padding: 2px 8px; }
-  .crit-mode-live #commentsPanel .crit-live-composer-chip { font-size: 13px; }
-  /* author as coloured text, not a pill */
-  .crit-mode-live #commentsPanel .comment-author-badge { font-size: 13px; padding: 0; border: 0; background: none; }
-  .crit-mode-live #commentsPanel .comment-reply { padding: 10px 14px; }
-  .crit-mode-live #commentsPanel .reply-header { margin-bottom: 2px; }
-  /* the base rule's -8px side margin assumed a card padding that isn't there on phone */
-  .crit-mode-live #commentsPanel .crit-live-reply-composer,
-  .crit-mode-live #commentsPanel .crit-live-edit-composer { margin: 0; }
-  .crit-mode-live #commentsPanel :is(.crit-live-reply-actions, .crit-live-edit-actions, .crit-live-composer-actions) {
-    gap: 10px; padding: 8px 12px;
-  }
-  .crit-mode-live #commentsPanel :is(.crit-live-reply-actions, .crit-live-edit-actions, .crit-live-composer-actions) .btn {
-    min-height: 40px; padding: 0 18px; font-size: 15px; border-radius: var(--crit-r-lg);
-  }
-  html.crit-phone-list #commentsPanel .comments-panel-title { font-size: 16px; }
-  html.crit-phone-list #commentsPanel .comments-panel-count-badge { font-size: 12px; }
-  html.crit-phone-list #commentsPanel .comments-filter-toggle .toggle-btn { font-size: 14px; height: 34px; padding: 0 12px; }
-  html.crit-phone-list #commentsPanel .comment-collapse-btn,
-  html.crit-phone-thread #commentsPanel .comment-collapse-btn { display: none; }
-  /* thread sheet: one flat surface; resolved (auto-collapsed) threads still show their messages */
-  html.crit-phone-thread #commentsPanel .panel-comment-block { padding: 0; }
-  html.crit-phone-thread #commentsPanel .comment-card { margin: 0; border: 0; border-radius: 0; }
-  html.crit-phone-thread #commentsPanel .comment-card.collapsed .comment-body,
-  html.crit-phone-thread #commentsPanel .comment-card.collapsed .comment-replies { display: block; }
+/* very narrow phones: the gear goes; Finish and the mode toggle stay */
+@media (max-width: 359px) {
+  .crit-mode-live #settingsToggle { display: none !important; }
+  .crit-mode-live #liveModeToggle .toggle-btn { padding: 0 10px !important; }
 }
