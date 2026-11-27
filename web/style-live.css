@@ -655,22 +655,39 @@ body.hide-resolved .crit-live-comment-row-wrap:has(.resolved-card) {
   border-radius: 4px;
 }
 
+
 /* ============================================================
- * Phone layout (fork: abhirup-dev/crit)
-   Stock crit at <=760px stacks a 0px-tall desktop-width frame over a full-screen comments panel.
-   Here: the frame fills the screen at device width; the comments panel is a bottom sheet. */
-:root { --crit-live-peek: 52px; }
+ * Phone UX (fork: abhirup-dev/crit). Everything is inside
+ * @media (max-width: 760px); desktop is unaffected.
+ * Views, set on <html> by live-mode.js: (none) = page,
+ * .crit-phone-list (thread list drawer), .crit-phone-thread (one thread
+ * as a bottom sheet). .crit-phone-typing while a text box in the sheet has
+ * focus (keyboard up). A new-pin composer uses :has(.crit-live-composer).
+ * ============================================================ */
+#critPhoneBar,
+#critPhoneThreadBar,
+#critPhoneBackdrop,
+#critPhoneReplyStub { display: none; }
+
+@keyframes crit-phone-in-up { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes crit-phone-in-right { from { transform: translateX(100%); } to { transform: none; } }
+@keyframes crit-phone-fade { from { opacity: 0; } to { opacity: 1; } }
 
 @media (max-width: 760px) {
+  :root {
+    --crit-phone-bar: 56px;
+    --crit-phone-head: var(--crit-header-height, 55px);
+  }
+  html.crit-mode-live, html.crit-mode-live body { overflow-x: hidden !important; max-width: 100vw !important; }
+
+  /* ---- Page: the frame fills the screen at device width ---- */
   .crit-mode-live .main-layout {
-    height: calc(100dvh - var(--crit-header-height, 55px)) !important;
+    height: calc(100dvh - var(--crit-phone-head)) !important;
     overflow: hidden !important;
   }
   .crit-mode-live #critLivePane {
-    flex: 1 1 auto !important;
-    min-height: 0 !important;
-    height: auto !important;
-    padding-bottom: var(--crit-live-peek) !important;
+    flex: 1 1 auto !important; min-height: 0 !important; height: auto !important;
+    padding-bottom: var(--crit-phone-bar) !important;
   }
   .crit-mode-live #liveModeHint,
   .crit-mode-live #critLiveResizer,
@@ -679,68 +696,153 @@ body.hide-resolved .crit-live-comment-row-wrap:has(.resolved-card) {
     width: 100% !important; height: 100% !important;
     padding: 0 !important; margin: 0 !important; overflow: hidden !important;
   }
-  /* crit sets the frame size inline from the viewport preset; on a phone, the phone is the viewport */
+  /* crit sizes the frame inline from the viewport preset; on a phone the phone is the viewport */
   .crit-mode-live #critLiveFrame,
   .crit-mode-live #critLiveIframe {
     width: 100% !important; height: 100% !important;
     margin: 0 !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important;
   }
 
-  /* Pin/Browse toggle is hidden by stock crit on narrow screens; without it a phone can't pin.
-     Make room for it: drop the route chip, the comment-count toggle (the sheet replaces it) and shortcut hints. */
+  /* ---- Header: one row, nothing wraps ---- */
+  .crit-mode-live .header { gap: 4px !important; padding-left: 8px !important; padding-right: 8px !important; }
+  .crit-mode-live .header, .crit-mode-live .header * { white-space: nowrap !important; }
+  .crit-mode-live .header-right { gap: 4px !important; min-width: 0 !important; }
+  /* stock crit hides the Browse/Comment toggle on narrow screens; a phone needs it to pin */
   .crit-mode-live #liveModeToggle { display: inline-flex !important; }
-  .crit-mode-live #liveModeToggle button { padding: 4px 8px !important; font-size: 12px !important; }
+  .crit-mode-live #liveModeToggle button { padding: 6px 7px !important; font-size: 12px !important; }
   .crit-mode-live #liveModeToggle kbd,
   .crit-mode-live #liveRouteChip,
   .crit-mode-live #commentNavGroup { display: none !important; }
-  .crit-mode-live .header { gap: 6px !important; padding-left: 10px !important; padding-right: 10px !important; }
-  .crit-mode-live .header-right { gap: 6px !important; min-width: 0 !important; }
-  .crit-mode-live #finishBtn { padding: 6px 10px !important; font-size: 13px !important; }
-  .crit-mode-live, .crit-mode-live body { overflow-x: hidden !important; max-width: 100vw !important; }
+  .crit-mode-live #liveRoundCounter { font-size: 11px !important; }
+  .crit-mode-live #finishBtn { font-size: 0 !important; padding: 8px 10px !important; flex: none !important; }
+  .crit-mode-live #finishBtn::after { content: "Finish"; font-size: 13px; }
 
-  /* Bottom sheet */
+  /* ---- Bottom bar: entry point to threads ---- */
+  .crit-mode-live #critPhoneBar {
+    display: flex; align-items: center; gap: 8px;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+    height: var(--crit-phone-bar);
+    padding: 0 12px env(safe-area-inset-bottom);
+    background: var(--crit-bg-page);
+    border-top: 1px solid var(--crit-border, rgba(127, 127, 127, .25));
+  }
+  #critPhoneBar .crit-phone-threads {
+    display: inline-flex; align-items: center; gap: 8px;
+    min-height: 40px; padding: 0 16px; border-radius: 20px;
+    border: 1px solid var(--crit-border, rgba(127, 127, 127, .3));
+    background: var(--crit-bg-card); color: var(--crit-fg-primary);
+    font: 600 14px/1 var(--crit-font-sans, system-ui, sans-serif);
+  }
+  #critPhoneBar .crit-phone-count {
+    min-width: 20px; padding: 2px 6px; border-radius: 10px; text-align: center;
+    background: var(--crit-bg-elevated); font-size: 12px;
+  }
+  #critPhoneBar .crit-phone-new {
+    padding: 3px 8px; border-radius: 10px;
+    background: var(--crit-brand, #2960bc); color: var(--crit-fg-on-brand, #fff); font-size: 12px;
+  }
+  #critPhoneBar .crit-phone-new[hidden] { display: none; }
+
+  /* ---- Panel: hidden on the page view; each view places it ---- */
   .crit-mode-live #commentsPanel {
-    position: fixed !important;
+    display: none !important;
+    position: fixed !important; z-index: 40 !important;
+    margin: 0 !important; min-width: 0 !important; max-width: none !important;
+    flex-direction: column !important; overflow: hidden !important;
+    visibility: visible !important; opacity: 1 !important; transform: none !important;
+    background: var(--crit-bg-page) !important;
+  }
+  .crit-mode-live #commentsPanel > .comments-panel-header,
+  .crit-mode-live #commentsPanel > .comments-panel-body { width: auto !important; max-width: 100% !important; min-width: 0 !important; }
+  .crit-mode-live .comments-panel-close,
+  .crit-mode-live .comments-panel-expand-all { display: none !important; }
+  .crit-mode-live .comments-panel-body {
+    flex: 1 1 auto !important; min-height: 0 !important;
+    overflow-y: auto !important; overscroll-behavior: contain;
+  }
+  html.crit-phone-list #critPhoneBackdrop,
+  html.crit-phone-thread #critPhoneBackdrop {
+    display: block; position: fixed; inset: 0; z-index: 35;
+    background: rgba(0, 0, 0, .3); animation: crit-phone-fade .2s ease;
+  }
+
+  /* ---- List view: drawer from the right with compact rows ---- */
+  html.crit-mode-live.crit-phone-list #commentsPanel {
+    display: flex !important;
+    top: var(--crit-phone-head) !important; right: 0 !important; bottom: 0 !important; left: auto !important;
+    width: min(88vw, 360px) !important; height: auto !important;
+    border-radius: 14px 0 0 14px !important;
+    box-shadow: -6px 0 24px rgba(0, 0, 0, .2) !important;
+    animation: crit-phone-in-right .22s ease;
+  }
+  html.crit-phone-list #commentsPanel .comments-panel-file-name { display: none !important; }
+  html.crit-phone-list #commentsPanel .panel-replies,
+  html.crit-phone-list #commentsPanel .comment-replies,
+  html.crit-phone-list #commentsPanel .crit-live-reply-composer,
+  html.crit-phone-list #commentsPanel .comment-actions { display: none !important; }
+  html.crit-phone-list #commentsPanel [data-comment-id] { cursor: pointer; }
+  html.crit-phone-list #commentsPanel .comment-body {
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  }
+
+  /* ---- Thread view: one thread as a bottom sheet ---- */
+  html.crit-mode-live.crit-phone-thread #commentsPanel {
+    display: flex !important;
     left: 0 !important; right: 0 !important; bottom: 0 !important; top: auto !important;
-    width: 100% !important; max-width: none !important; min-width: 0 !important;
-    height: 45dvh !important;
-    margin: 0 !important; transform: none !important;
-    visibility: visible !important; opacity: 1 !important;
-    display: flex !important; flex-direction: column !important;
-    z-index: 40 !important;
-    border: 0 !important; border-top: 1px solid var(--crit-border, rgba(0,0,0,.12)) !important;
+    width: 100% !important; height: auto !important; max-height: 62dvh !important;
     border-radius: 14px 14px 0 0 !important;
-    box-shadow: 0 -6px 24px rgba(0, 0, 0, .18) !important;
-    background: var(--crit-bg-page, #fff) !important;
-    transition: height .2s ease !important;
-    overflow: hidden !important;
+    box-shadow: 0 -6px 24px rgba(0, 0, 0, .2) !important;
+    animation: crit-phone-in-up .22s ease;
   }
-  .crit-mode-live #commentsPanel::before {
-    content: ""; flex: none; width: 36px; height: 4px; border-radius: 2px;
-    margin: 6px auto 0; background: currentColor; opacity: .25;
+  html.crit-phone-thread #commentsPanel > .comments-panel-header,
+  html.crit-phone-thread #commentsPanel .comments-panel-file-name { display: none !important; }
+  html.crit-phone-thread #critPhoneThreadBar {
+    display: flex; align-items: center; gap: 4px; flex: none;
+    padding: 6px 6px 6px 4px; border-bottom: 1px solid var(--crit-border, rgba(127, 127, 127, .25));
   }
-  .crit-mode-live #commentsPanel > * { width: auto !important; max-width: 100% !important; min-width: 0 !important; }
-  .crit-mode-live .comments-panel-header { cursor: pointer; }
-  .crit-mode-live .comments-panel-close { display: none !important; }
-  .crit-mode-live .comments-panel-body { flex: 1 1 auto !important; min-height: 0 !important; overflow-y: auto !important; }
+  #critPhoneThreadBar button {
+    min-width: 40px; min-height: 40px; border: 0; border-radius: 10px; background: none;
+    color: var(--crit-fg-primary); font-size: 18px;
+  }
+  #critPhoneThreadBar button:disabled { opacity: .3; }
+  #critPhoneThreadBar .crit-phone-back { flex: none; white-space: nowrap; font-size: 14px; font-weight: 600; padding: 0 8px; }
+  #critPhoneThreadBar .crit-phone-title {
+    flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 14px; color: var(--crit-fg-secondary);
+  }
+  #critPhoneThreadBar .crit-phone-title b { color: var(--crit-fg-primary); margin-right: 4px; }
+  html.crit-phone-thread #critPhoneReplyStub {
+    display: block; flex: none; margin: 8px 12px calc(10px + env(safe-area-inset-bottom));
+    min-height: 44px; padding: 0 14px; border-radius: 22px; text-align: left;
+    border: 1px solid var(--crit-border, rgba(127, 127, 127, .35));
+    background: var(--crit-bg-card); color: var(--crit-fg-muted); font-size: 15px;
+  }
+  /* keyboard up: use all the height above it so the box being typed in stays visible */
+  html.crit-phone-typing.crit-phone-thread #commentsPanel { max-height: calc(100dvh - var(--crit-phone-head)) !important; }
+  html.crit-phone-typing #critPhoneReplyStub,
+  html.crit-phone-thread.crit-phone-replying #critPhoneReplyStub { display: none !important; }
 
-  /* Collapsed (default) = peek strip with just the title row. live-mode.js toggles html.crit-live-sheet-open;
-     crit's own comments-panel-hidden class is ignored on phones (crit re-opens the panel during init). */
-  .crit-mode-live:not(.crit-live-sheet-open) #commentsPanel { height: var(--crit-live-peek) !important; }
-  .crit-mode-live:not(.crit-live-sheet-open) #commentsPanel .comments-panel-header-row2,
-  .crit-mode-live:not(.crit-live-sheet-open) #commentsPanel .comments-panel-body { display: none !important; }
-
-  /* Writing a comment: sheet shrinks to the composer so the pinned element stays visible */
-  .crit-mode-live #commentsPanel:has(.crit-live-composer) { height: auto !important; max-height: 50dvh !important; }
-  .crit-mode-live:not(.crit-live-sheet-open) #commentsPanel:has(.crit-live-composer) { height: auto !important; }
-  .crit-mode-live #commentsPanel:has(.crit-live-composer) .comments-panel-header,
-  .crit-mode-live #commentsPanel:has(.crit-live-composer) .comments-panel-body { display: none !important; }
+  /* ---- New-pin composer: same sheet, composer only ---- */
+  html.crit-mode-live #commentsPanel:has(.crit-live-composer) {
+    display: flex !important;
+    left: 0 !important; right: 0 !important; bottom: 0 !important; top: auto !important;
+    width: 100% !important; height: auto !important; max-height: 60dvh !important;
+    border-radius: 14px 14px 0 0 !important;
+    box-shadow: 0 -6px 24px rgba(0, 0, 0, .2) !important;
+    animation: crit-phone-in-up .22s ease;
+  }
+  html.crit-phone-typing #commentsPanel:has(.crit-live-composer) { max-height: calc(100dvh - var(--crit-phone-head)) !important; }
+  .crit-mode-live #commentsPanel:has(.crit-live-composer) > .comments-panel-header,
+  .crit-mode-live #commentsPanel:has(.crit-live-composer) > .comments-panel-body,
+  .crit-mode-live #commentsPanel:has(.crit-live-composer) #critPhoneThreadBar,
+  .crit-mode-live #commentsPanel:has(.crit-live-composer) #critPhoneReplyStub { display: none !important; }
   .crit-mode-live .crit-live-composer-host:has(.crit-live-composer) {
-    padding: 8px 12px calc(10px + env(safe-area-inset-bottom)) !important;
+    padding: 10px 12px calc(10px + env(safe-area-inset-bottom)) !important; overflow-y: auto;
   }
   .crit-mode-live .crit-live-composer { margin: 0 !important; box-shadow: none !important; }
-  .crit-mode-live .crit-live-composer-body {
+  .crit-mode-live .crit-live-composer-body,
+  .crit-mode-live .crit-live-reply-textarea {
     font-size: 16px !important; /* below 16px mobile browsers zoom on focus */
-    min-height: 64px !important; max-height: 30dvh !important;
+    min-height: 64px !important;
   }
 }

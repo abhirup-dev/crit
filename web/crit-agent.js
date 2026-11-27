@@ -437,6 +437,19 @@
     if (state.overlayEl) state.overlayEl.style.display = 'none';
   }
 
+  var coarsePointer = window.matchMedia ? window.matchMedia('(pointer: coarse)') : null;
+  // Pin id of the marker under (x, y), with a little slop for fingers.
+  function markerAt(x, y) {
+    if (!state.overlay || !state.overlay.markersById) return null;
+    var hit = null;
+    state.overlay.markersById.forEach(function (m, pinId) {
+      if (!m.el) return; // no early out: markers paint in order, so the last hit is the one on top
+      var r = m.el.getBoundingClientRect();
+      if (r.width && x >= r.left - 6 && x <= r.right + 6 && y >= r.top - 6 && y <= r.bottom + 6) hit = pinId;
+    });
+    return hit;
+  }
+
   function topElementAt(x, y) {
     var overlay = state.overlayEl;
     var prev = overlay && overlay.style.display;
@@ -508,6 +521,21 @@
     var reanchorArmed = !!(state.reanchor && state.reanchor.armed);
     if (state.mode !== 'pin' && !reanchorArmed) return;
     if (ev.button !== 0) return;
+    // Touch screens (fork: abhirup-dev/crit): a tap on a pin marker opens its
+    // thread instead of pinning the marker. Markers are pass-through in Pin
+    // mode and touch adjustment snaps taps onto them, so hit-test by rect.
+    // Mouse users keep stock behaviour.
+    // Safari's click has no pointerType; fall back to the device's pointer.
+    var touch = ev.pointerType ? ev.pointerType !== 'mouse' : !!(coarsePointer && coarsePointer.matches);
+    if (!reanchorArmed && touch) {
+      var hitPin = markerAt(ev.clientX, ev.clientY);
+      if (hitPin) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        postToParent({ type: A2C.PIN_CLICKED, pin_id: hitPin });
+        return;
+      }
+    }
     var target = topElementAt(ev.clientX, ev.clientY);
     if (!target) return;
     ev.preventDefault();
