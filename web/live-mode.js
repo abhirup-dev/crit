@@ -598,6 +598,23 @@
     }
   });
 
+  // Phone layout (style-live.css, <=760px): the comments panel is a bottom sheet
+  // that starts as a peek strip; tapping its header toggles html.crit-live-sheet-open.
+  registerInstaller(function installPhoneSheet() {
+    var header = document.querySelector('#commentsPanel .comments-panel-header');
+    if (header) {
+      header.addEventListener('click', function (e) {
+        if (e.target.closest('button, .comments-filter-toggle')) return;
+        document.documentElement.classList.toggle('crit-live-sheet-open');
+      });
+    }
+    // Let the on-screen keyboard shrink the layout so the composer stays above it.
+    var meta = document.querySelector('meta[name="viewport"]');
+    if (meta && !/interactive-widget/.test(meta.content)) {
+      meta.content += ', interactive-widget=resizes-content';
+    }
+  });
+
   // ============================================================
   // Browse/Comment toggle activation + set-mode dispatch to agent
   // ============================================================
