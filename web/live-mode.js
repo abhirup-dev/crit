@@ -734,8 +734,8 @@
     phone.threadBar.innerHTML =
       '<button type="button" class="crit-phone-back" data-act="list" aria-label="All threads">&#8249; Threads</button>' +
       '<div class="crit-phone-title"></div>' +
-      '<button type="button" data-act="prev" aria-label="Previous thread">&#8249;</button>' +
-      '<button type="button" data-act="next" aria-label="Next thread">&#8250;</button>' +
+      '<button type="button" data-act="prev" aria-label="Previous thread">&#8593;</button>' +
+      '<button type="button" data-act="next" aria-label="Next thread">&#8595;</button>' +
       '<button type="button" data-act="close" aria-label="Close thread">&#10005;</button>';
     phone.threadBar.addEventListener('click', function (e) {
       var act = e.target.closest('[data-act]');
@@ -763,6 +763,8 @@
     panel.addEventListener('focusin', function (e) {
       if (!isPhone() || !e.target.matches('textarea, input')) return;
       document.documentElement.classList.add('crit-phone-typing');
+      // keyboard hints in placeholders mean nothing on a phone
+      if (e.target.placeholder) e.target.placeholder = e.target.placeholder.replace(/\s*\(Ctrl\+Enter[^)]*\)/, '');
       setTimeout(function () { try { e.target.scrollIntoView({ block: 'center' }); } catch (_) { /* noop */ } }, 350);
     });
     panel.addEventListener('focusout', function () {

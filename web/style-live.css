@@ -709,11 +709,11 @@ body.hide-resolved .crit-live-comment-row-wrap:has(.resolved-card) {
   .crit-mode-live .header-right { gap: 4px !important; min-width: 0 !important; }
   /* stock crit hides the Browse/Comment toggle on narrow screens; a phone needs it to pin */
   .crit-mode-live #liveModeToggle { display: inline-flex !important; }
-  .crit-mode-live #liveModeToggle button { padding: 6px 7px !important; font-size: 12px !important; }
+  .crit-mode-live #liveModeToggle button { padding: 6px 8px !important; font-size: 13px !important; }
   .crit-mode-live #liveModeToggle kbd,
   .crit-mode-live #liveRouteChip,
   .crit-mode-live #commentNavGroup { display: none !important; }
-  .crit-mode-live #liveRoundCounter { font-size: 11px !important; }
+  .crit-mode-live #liveRoundCounter { font-size: 12px !important; }
   .crit-mode-live #finishBtn { font-size: 0 !important; padding: 8px 10px !important; flex: none !important; }
   .crit-mode-live #finishBtn::after { content: "Finish"; font-size: 13px; }
 
@@ -728,7 +728,7 @@ body.hide-resolved .crit-live-comment-row-wrap:has(.resolved-card) {
   }
   #critPhoneBar .crit-phone-threads {
     display: inline-flex; align-items: center; gap: 8px;
-    min-height: 40px; padding: 0 16px; border-radius: 20px;
+    min-height: 44px; padding: 0 16px; border-radius: 22px;
     border: 1px solid var(--crit-border, rgba(127, 127, 127, .3));
     background: var(--crit-bg-card); color: var(--crit-fg-primary);
     font: 600 14px/1 var(--crit-font-sans, system-ui, sans-serif);
@@ -801,14 +801,14 @@ body.hide-resolved .crit-live-comment-row-wrap:has(.resolved-card) {
     padding: 6px 6px 6px 4px; border-bottom: 1px solid var(--crit-border, rgba(127, 127, 127, .25));
   }
   #critPhoneThreadBar button {
-    min-width: 40px; min-height: 40px; border: 0; border-radius: 10px; background: none;
-    color: var(--crit-fg-primary); font-size: 18px;
+    min-width: 44px; min-height: 44px; border: 0; border-radius: 10px; background: none;
+    color: var(--crit-fg-primary); font-size: 20px;
   }
-  #critPhoneThreadBar button:disabled { opacity: .3; }
-  #critPhoneThreadBar .crit-phone-back { flex: none; white-space: nowrap; font-size: 14px; font-weight: 600; padding: 0 8px; }
+  #critPhoneThreadBar button:disabled { opacity: .4; }
+  #critPhoneThreadBar .crit-phone-back { flex: none; white-space: nowrap; font-size: 15px; font-weight: 600; padding: 0 8px; }
   #critPhoneThreadBar .crit-phone-title {
     flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-    font-size: 14px; color: var(--crit-fg-secondary);
+    font-size: 15px; color: var(--crit-fg-secondary);
   }
   #critPhoneThreadBar .crit-phone-title b { color: var(--crit-fg-primary); margin-right: 4px; }
   html.crit-phone-thread #critPhoneReplyStub {
@@ -845,4 +845,48 @@ body.hide-resolved .crit-live-comment-row-wrap:has(.resolved-card) {
     font-size: 16px !important; /* below 16px mobile browsers zoom on focus */
     min-height: 64px !important;
   }
+
+  /* ---- Type scale (phone): 12 meta / 14-15 controls / 15 body / 16 title ---- */
+  .crit-mode-live #commentsPanel {
+    /* muted is 4.3:1 on the card header band; pull it toward fg (works for every palette) */
+    --crit-phone-meta: color-mix(in srgb, var(--crit-editor-fg-muted) 70%, var(--crit-editor-fg));
+  }
+  .crit-mode-live #commentsPanel .comment-body,
+  .crit-mode-live #commentsPanel .reply-body { font-size: 15px; line-height: 1.55; }
+  .crit-mode-live #commentsPanel .comment-body p,
+  .crit-mode-live #commentsPanel .reply-body p { margin: 0 0 .6em; }
+  .crit-mode-live #commentsPanel .comment-body p:last-child,
+  .crit-mode-live #commentsPanel .reply-body p:last-child { margin-bottom: 0; }
+  .crit-mode-live #commentsPanel .comment-header,
+  .crit-mode-live #commentsPanel .comment-time,
+  .crit-mode-live #commentsPanel .reply-time,
+  .crit-mode-live #commentsPanel .comment-round-badge,
+  .crit-mode-live #commentsPanel .crit-live-composer-meta { font-size: 12px; color: var(--crit-phone-meta); }
+  .crit-mode-live #commentsPanel .comment-header { padding: 8px 12px; }
+  .crit-mode-live #commentsPanel .comment-header-left { gap: 8px; }
+  .crit-mode-live #commentsPanel .crit-live-comment-chip { font-size: 12px; max-width: 26ch; padding: 2px 8px; }
+  .crit-mode-live #commentsPanel .crit-live-composer-chip { font-size: 13px; }
+  /* author as coloured text, not a pill */
+  .crit-mode-live #commentsPanel .comment-author-badge { font-size: 13px; padding: 0; border: 0; background: none; }
+  .crit-mode-live #commentsPanel .comment-reply { padding: 10px 14px; }
+  .crit-mode-live #commentsPanel .reply-header { margin-bottom: 2px; }
+  /* the base rule's -8px side margin assumed a card padding that isn't there on phone */
+  .crit-mode-live #commentsPanel .crit-live-reply-composer,
+  .crit-mode-live #commentsPanel .crit-live-edit-composer { margin: 0; }
+  .crit-mode-live #commentsPanel :is(.crit-live-reply-actions, .crit-live-edit-actions, .crit-live-composer-actions) {
+    gap: 10px; padding: 8px 12px;
+  }
+  .crit-mode-live #commentsPanel :is(.crit-live-reply-actions, .crit-live-edit-actions, .crit-live-composer-actions) .btn {
+    min-height: 40px; padding: 0 18px; font-size: 15px; border-radius: var(--crit-r-lg);
+  }
+  html.crit-phone-list #commentsPanel .comments-panel-title { font-size: 16px; }
+  html.crit-phone-list #commentsPanel .comments-panel-count-badge { font-size: 12px; }
+  html.crit-phone-list #commentsPanel .comments-filter-toggle .toggle-btn { font-size: 14px; height: 34px; padding: 0 12px; }
+  html.crit-phone-list #commentsPanel .comment-collapse-btn,
+  html.crit-phone-thread #commentsPanel .comment-collapse-btn { display: none; }
+  /* thread sheet: one flat surface; resolved (auto-collapsed) threads still show their messages */
+  html.crit-phone-thread #commentsPanel .panel-comment-block { padding: 0; }
+  html.crit-phone-thread #commentsPanel .comment-card { margin: 0; border: 0; border-radius: 0; }
+  html.crit-phone-thread #commentsPanel .comment-card.collapsed .comment-body,
+  html.crit-phone-thread #commentsPanel .comment-card.collapsed .comment-replies { display: block; }
 }
