@@ -149,7 +149,7 @@ func LooksLikeLiveArgs(args []string) bool {
 	return u.Scheme == "http" || u.Scheme == "https"
 }
 
-func connectToLiveDaemon(key string, noOpen bool, openCmd string, quiet bool) bool {
+func connectToLiveDaemon(key string, noOpen bool, openCmd string, quiet bool, viewport string) bool {
 	entry, alive := daemon.FindAliveSession(key)
 	if !alive {
 		return false
@@ -157,10 +157,10 @@ func connectToLiveDaemon(key string, noOpen bool, openCmd string, quiet bool) bo
 	if !quiet {
 		fmt.Fprintf(os.Stderr, "[crit] connected to live daemon at %s (proxy :%d)\n",
 			entry.BaseURL(), entry.Port+1)
-		fmt.Fprintf(os.Stderr, "[crit] open %s/live\n", entry.BaseURL())
+		fmt.Fprintf(os.Stderr, "[crit] open %s%s\n", entry.BaseURL(), config.LivePath(viewport))
 	}
 	if !noOpen && !daemon.DaemonHasBrowser(entry) {
-		launchLiveBrowser(entry.BaseURL()+"/live", openCmd)
+		launchLiveBrowser(entry.BaseURL()+config.LivePath(viewport), openCmd)
 	}
 	runLiveClient(entry, key, quiet)
 	return true
@@ -177,6 +177,7 @@ type liveCLIFlags struct {
 	cookieFlags                 stringSliceFlag
 	cookieFile                  string
 	cdpURL                      string
+	viewport                    string
 	origin                      string
 }
 
@@ -196,6 +197,7 @@ func parseLiveCLIFlags(args []string) liveCLIFlags {
 	fs.Var(&cookieFlags, "cookie", "Cookie header value for upstream requests (repeatable)")
 	cookieFile := fs.String("cookie-file", "", "File with upstream cookies (raw header or Netscape jar)")
 	cdpURL := fs.String("cdp-url", "", "Chrome DevTools URL (e.g. http://127.0.0.1:9222) to reuse browser cookies")
+	viewport := fs.String("viewport", "", "Starting viewport preset: "+config.LiveViewportsUsage())
 	// Keep in sync with the fs.Bool/fs.BoolVar registrations above.
 	args = clicmd.ReorderFlagsFirst(args, map[string]bool{
 		config.AllowUnauthenticatedNetworkFlag: true,
@@ -221,6 +223,10 @@ func parseLiveCLIFlags(args []string) liveCLIFlags {
 		fmt.Fprintf(os.Stderr, "crit live: %q is not a valid http/https URL\n", rawURL)
 		os.Exit(1)
 	}
+	if !config.ValidLiveViewport(*viewport) {
+		fmt.Fprintf(os.Stderr, "crit live: --viewport must be one of %s, got %q\n", config.LiveViewportsUsage(), *viewport)
+		os.Exit(1)
+	}
 	u.RawQuery = ""
 	u.Fragment = ""
 	return liveCLIFlags{
@@ -234,6 +240,7 @@ func parseLiveCLIFlags(args []string) liveCLIFlags {
 		cookieFlags:                 cookieFlags,
 		cookieFile:                  *cookieFile,
 		cdpURL:                      *cdpURL,
+		viewport:                    *viewport,
 		origin:                      strings.TrimSuffix(u.String(), "/"),
 	}
 }
@@ -242,6 +249,9 @@ func buildLiveDaemonArgs(origin, liveCookies string, f liveCLIFlags, cfg config.
 	daemonArgs := []string{"--live-origin", origin}
 	if liveCookies != "" {
 		daemonArgs = append(daemonArgs, "--live-cookie", liveCookies)
+	}
+	if f.viewport != "" {
+		daemonArgs = append(daemonArgs, "--live-viewport", f.viewport)
 	}
 	return daemon.AppendCommonDaemonFlags(daemonArgs, daemon.CommonDaemonFlags{
 		Port:                        config.ResolvePort(f.port, cfg.Port),
@@ -272,7 +282,7 @@ func RunLive(args []string) {
 		os.Exit(1)
 	}
 
-	if connectToLiveDaemon(key, noOpenResolved, cfg.OpenCmd, quiet) {
+	if connectToLiveDaemon(key, noOpenResolved, cfg.OpenCmd, quiet, f.viewport) {
 		return
 	}
 
@@ -284,7 +294,7 @@ func RunLive(args []string) {
 
 	checkLiveSmoke(f.origin, liveCookies)
 
-	if connectToLiveDaemon(key, noOpenResolved, cfg.OpenCmd, quiet) {
+	if connectToLiveDaemon(key, noOpenResolved, cfg.OpenCmd, quiet, f.viewport) {
 		return
 	}
 
@@ -297,7 +307,7 @@ func RunLive(args []string) {
 	if !quiet {
 		fmt.Fprintf(os.Stderr, "[crit] starting daemon on :%d (api), :%d (proxy)\n",
 			entry.Port, entry.Port+1)
-		fmt.Fprintf(os.Stderr, "[crit] open %s/live\n", entry.BaseURL())
+		fmt.Fprintf(os.Stderr, "[crit] open %s%s\n", entry.BaseURL(), config.LivePath(f.viewport))
 	}
 
 	installLiveDaemonSignalHandler(entry, daemon.TerminationSignals()...)

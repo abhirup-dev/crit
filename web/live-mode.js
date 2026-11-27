@@ -514,7 +514,10 @@
     state.viewport = { w: vp.w, h: vp.h, key: vp.key };
     // Persist viewport key in crit-settings cookie. Skip 'custom'
     // (drag-resize) so the next session restarts at the nearest preset.
-    if (vp.key && vp.key !== 'custom' && !isCanvasPreview() && shared && shared.setSetting) {
+    // opts.persist === false: a ?viewport= preset from the URL, which must not
+    // overwrite the user's own saved choice.
+    if (vp.key && vp.key !== 'custom' && !isCanvasPreview() && shared && shared.setSetting
+      && !(opts && opts.persist === false)) {
       try { shared.setSetting('live_viewport', vp.key); } catch (_) { /* noop */ }
     }
     var paneRect = els.pane.getBoundingClientRect();
@@ -568,12 +571,17 @@
       var vp = VIEWPORTS.find(function (v) { return v.key === key; });
       if (vp) applyViewport(vp);
     });
-    // Hydrate persisted viewport (desktop default).
+    // Hydrate viewport: ?viewport= (from `crit live --viewport`) > persisted > desktop.
+    var urlKey = null;
+    try { urlKey = new URLSearchParams(window.location.search).get('viewport'); } catch (_) { /* noop */ }
+    var urlPreset = urlKey && urlKey !== 'custom'
+      ? VIEWPORTS.find(function (v) { return v.key === urlKey; }) : null;
     var savedKey = isCanvasPreview() ? 'fit'
       : (shared && shared.getSetting) ? shared.getSetting('live_viewport', 'desktop') : 'desktop';
-    var initial = VIEWPORTS.find(function (v) { return v.key === savedKey; })
+    var initial = (!isCanvasPreview() && urlPreset)
+      || VIEWPORTS.find(function (v) { return v.key === savedKey; })
       || VIEWPORTS.find(function (v) { return v.key === 'desktop'; });
-    applyViewport(initial);
+    applyViewport(initial, initial === urlPreset ? { persist: false } : undefined);
 
     window.addEventListener('resize', function () {
       if (state.viewport.key === 'fit') applyViewport({ key: 'fit', w: 0, h: 0, label: 'Fit' });

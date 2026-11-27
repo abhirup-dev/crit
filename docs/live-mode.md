@@ -94,6 +94,15 @@ config keys) on a non-loopback host or with `--public-url`: an exposed proxy
 would hand your session to every client. Cookie forwarding requires a
 loopback host with no public URL.
 
+### Starting in a phone or tablet viewport
+
+`crit live --viewport mobile <url>` opens the review at
+`/live?viewport=mobile`. The preset (`mobile`, `tablet`, `desktop` or `fit`)
+lives in the URL, so it also applies when you open the printed link on another
+device or reconnect to a running daemon. It wins over the viewport you last
+picked in the UI, but it is not saved over it: open `/live` without the query
+and your own choice comes back.
+
 ### Hydration / LiveView / HMR oddities
 
 - Prefer reviewing the same URL path you use day-to-day (not a bare API
