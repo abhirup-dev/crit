@@ -662,7 +662,7 @@ body.hide-resolved .crit-live-comment-row-wrap:has(.resolved-card) {
  * Views, set on <html> by live-mode.js: (none) = page,
  * .crit-phone-list (comment list drawer), .crit-phone-thread (one thread as
  * a bottom sheet). .crit-phone-typing while a text box in the panel has focus.
- * html[data-crit-mode] mirrors Browse ("navigate") / Comment ("pin").
+ * html[data-crit-live-mode] mirrors Browse ("navigate") / Comment ("pin").
  * A new-pin composer uses :has(.crit-live-composer).
  *
  * Scales (phone only): type 12 meta / 13 label / 15 body / 16 title / 16 input,
@@ -720,7 +720,7 @@ body.hide-resolved .crit-live-comment-row-wrap:has(.resolved-card) {
     margin: 0 !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important;
   }
   /* Comment mode: a thin accent ring says "taps here make comments" */
-  html[data-crit-mode="pin"].crit-mode-live #critLivePane::after {
+  html[data-crit-live-mode="pin"].crit-mode-live #critLivePane::after {
     content: ""; position: absolute; inset: 0 0 var(--cp-bar) 0; z-index: 5; pointer-events: none;
     box-shadow: inset 0 0 0 2px var(--cp-accent);
   }
@@ -762,7 +762,7 @@ body.hide-resolved .crit-live-comment-row-wrap:has(.resolved-card) {
     background: var(--cp-surface); border-top: 1px solid var(--cp-line);
   }
   #critPhoneBar .crit-phone-threads {
-    display: inline-flex; align-items: baseline; gap: 6px; flex: none;
+    display: inline-flex; gap: 6px; flex: none;
     min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--cp-fg);
     align-items: center;
   }

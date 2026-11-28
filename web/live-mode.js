@@ -619,7 +619,7 @@
   // Mirrors Browse/Comment onto <html> (CSS ring + bar hint) and toasts the change.
   function phoneModeChanged() {
     var mode = state.mode || '';
-    document.documentElement.setAttribute('data-crit-mode', mode);
+    document.documentElement.setAttribute('data-crit-live-mode', mode);
     if (!isPhone() || !phone.toast) { phone.mode = mode; return; }
     if (phone.mode && phone.mode !== mode) {
       phone.toast.textContent = mode === 'pin' ? 'Comment · tap anything to comment' : 'Browse · taps go to the page';
@@ -821,6 +821,9 @@
     if (phoneMQ && phoneMQ.addEventListener) {
       phoneMQ.addEventListener('change', function () {
         if (isPhone()) return;
+        // drop the sheet's history entries so Back isn't dead on desktop
+        var hs = history.state;
+        if (hs && hs.critPhone && hs.depth) { try { history.go(-hs.depth); } catch (_) { /* noop */ } }
         document.documentElement.classList.remove('crit-phone-list', 'crit-phone-thread', 'crit-phone-typing', 'crit-phone-replying');
         phone.view = 'page';
         phone.pinId = null;
