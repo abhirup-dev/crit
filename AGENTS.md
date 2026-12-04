@@ -2,6 +2,12 @@
 
 Single-binary Go CLI that opens a browser-based UI for reviewing code changes and markdown files with GitHub PR-style inline commenting. Multi-file review with git diff rendering and structured review file output for AI coding agents.
 
+## This fork (abhirup-dev/crit)
+
+- **`abhirup-main` is the main branch here**, and the fork's GitHub default. Base feature branches on `origin/abhirup-main` and open PRs into it, never into upstream. Where this guide says `main`, read `abhirup-main`.
+- `main` only mirrors upstream (`tomasz-tomczyk/crit`, remote `upstream`, push disabled). Absorb upstream by merging `upstream/main` into `abhirup-main`.
+- Releases are tagged `v<upstream-base>-abhirup.N` on `abhirup-main` and installed via mise (`github:abhirup-dev/crit`).
+
 ## Project map
 
 ```
