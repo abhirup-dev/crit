@@ -317,7 +317,7 @@ func runServe(args []string) {
 	if !sc.NoOpen {
 		openPath := ""
 		if sc.LiveOrigin != "" {
-			openPath = "/live"
+			openPath = config.LivePath(sc.LiveViewport)
 		} else if sc.PreviewFile != "" {
 			openPath = "/preview"
 		}

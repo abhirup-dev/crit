@@ -514,7 +514,10 @@
     state.viewport = { w: vp.w, h: vp.h, key: vp.key };
     // Persist viewport key in crit-settings cookie. Skip 'custom'
     // (drag-resize) so the next session restarts at the nearest preset.
-    if (vp.key && vp.key !== 'custom' && !isCanvasPreview() && shared && shared.setSetting) {
+    // opts.persist === false: a ?viewport= preset from the URL, which must not
+    // overwrite the user's own saved choice.
+    if (vp.key && vp.key !== 'custom' && !isCanvasPreview() && shared && shared.setSetting
+      && !(opts && opts.persist === false)) {
       try { shared.setSetting('live_viewport', vp.key); } catch (_) { /* noop */ }
     }
     var paneRect = els.pane.getBoundingClientRect();
@@ -568,12 +571,17 @@
       var vp = VIEWPORTS.find(function (v) { return v.key === key; });
       if (vp) applyViewport(vp);
     });
-    // Hydrate persisted viewport (desktop default).
+    // Hydrate viewport: ?viewport= (from `crit live --viewport`) > persisted > desktop.
+    var urlKey = null;
+    try { urlKey = new URLSearchParams(window.location.search).get('viewport'); } catch (_) { /* noop */ }
+    var urlPreset = urlKey && urlKey !== 'custom'
+      ? VIEWPORTS.find(function (v) { return v.key === urlKey; }) : null;
     var savedKey = isCanvasPreview() ? 'fit'
       : (shared && shared.getSetting) ? shared.getSetting('live_viewport', 'desktop') : 'desktop';
-    var initial = VIEWPORTS.find(function (v) { return v.key === savedKey; })
+    var initial = (!isCanvasPreview() && urlPreset)
+      || VIEWPORTS.find(function (v) { return v.key === savedKey; })
       || VIEWPORTS.find(function (v) { return v.key === 'desktop'; });
-    applyViewport(initial);
+    applyViewport(initial, initial === urlPreset ? { persist: false } : undefined);
 
     window.addEventListener('resize', function () {
       if (state.viewport.key === 'fit') applyViewport({ key: 'fit', w: 0, h: 0, label: 'Fit' });
@@ -591,6 +599,259 @@
   });
 
   // ============================================================
+  // Phone UX (fork: abhirup-dev/crit). Only at <=760px; on desktop every
+  // phone* entry point returns early and the extra elements stay display:none
+  // (style-live.css). Views: page | list (thread drawer) | thread (one thread
+  // as a bottom sheet). Each opened layer is a history entry, so Back closes it.
+  // ============================================================
+  var phoneMQ = window.matchMedia ? window.matchMedia('(max-width: 760px)') : null;
+  var phone = { view: 'page', pinId: null, seen: -1, shown: '', mode: '', bar: null, threadBar: null, stub: null, filter: null, toast: null };
+  var PHONE_ICON = {
+    back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>',
+    up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 15l-6-6-6 6"/></svg>',
+    down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
+    close: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>'
+  };
+  function phoneTime(iso) {
+    var d = iso ? new Date(iso) : null;
+    return d && !isNaN(d) ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+  }
+  // Mirrors Browse/Comment onto <html> (CSS ring + bar hint) and toasts the change.
+  function phoneModeChanged() {
+    var mode = state.mode || '';
+    document.documentElement.setAttribute('data-crit-live-mode', mode);
+    if (!isPhone() || !phone.toast) { phone.mode = mode; return; }
+    if (phone.mode && phone.mode !== mode) {
+      phone.toast.textContent = mode === 'pin' ? 'Comment · tap anything to comment' : 'Browse · taps go to the page';
+      phone.toast.classList.add('show');
+      clearTimeout(phone.toastTimer);
+      phone.toastTimer = setTimeout(function () { phone.toast.classList.remove('show'); }, 1600);
+    }
+    phone.mode = mode;
+    phoneRender();
+  }
+  function isPhone() { return !!(phoneMQ && phoneMQ.matches); }
+
+  function phoneRoutePins() {
+    return (state.comments || [])
+      .filter(function (c) { return (pinPath(c) || '/') === (state.currentRoute || '/'); })
+      .sort(function (a, b) { return (a.pin_number || 0) - (b.pin_number || 0); });
+  }
+  function phonePinById(id) {
+    return (state.comments || []).find(function (c) { return c.id === id; }) || null;
+  }
+  function phoneMessageCount() {
+    return (state.comments || []).reduce(function (n, c) { return n + 1 + ((c.replies && c.replies.length) || 0); }, 0);
+  }
+
+  function phoneOpenThread(pinId) {
+    if (!isPhone() || !pinId) return;
+    phoneSetView('thread', pinId);
+  }
+
+  function phoneSetView(view, pinId, opts) {
+    if (!isPhone()) return;
+    var fromHistory = opts && opts.fromHistory;
+    var prev = history.state && history.state.critPhone ? history.state : null;
+    phone.view = view;
+    phone.pinId = view === 'thread' ? pinId : null;
+    var root = document.documentElement;
+    root.classList.toggle('crit-phone-list', view === 'list');
+    root.classList.toggle('crit-phone-thread', view === 'thread');
+    root.classList.remove('crit-phone-replying');
+    phoneRender();
+    if (fromHistory) return;
+    try {
+      if (view === 'page') {
+        if (prev && prev.depth) history.go(-prev.depth);
+      } else if (prev && (opts && opts.replace || prev.critPhone === view)) {
+        history.replaceState({ critPhone: view, pin: phone.pinId, depth: prev.depth }, '', location.href);
+      } else {
+        var depth = (prev ? prev.depth : 0) + 1;
+        history.pushState({ critPhone: view, pin: phone.pinId, depth: depth }, '', location.href);
+      }
+    } catch (_) { /* noop */ }
+  }
+
+  function phoneRender() {
+    if (!phone.bar) return;
+    var total = phoneMessageCount();
+    // seed once comments have loaded, so the first fetch doesn't count as "new"
+    if ((phone.seen < 0 && total > 0) || phone.view !== 'page') phone.seen = total;
+    var fresh = phone.seen < 0 ? 0 : total - phone.seen;
+    var routePins = phoneRoutePins();
+    var open = routePins.filter(function (c) { return !c.resolved; }).length;
+    var done = routePins.length - open;
+    phone.bar.querySelector('.crit-phone-sub').textContent = !routePins.length ? 'none yet'
+      : open + ' open' + (done ? ' · ' + done + ' done' : '');
+    phone.bar.querySelector('.crit-phone-hint').textContent = state.mode === 'pin'
+      ? 'Tap anything to comment' : 'Browsing · taps go to the page';
+    // Row data for the list: pin number circle and "2 replies · Claude Code · 9:53 PM".
+    routePins.forEach(function (c) {
+      var row = document.querySelector('#commentsPanel [data-comment-id="' + CSS.escape(c.id) + '"]');
+      if (!row) return;
+      var left = row.querySelector('.comment-header-left');
+      if (left) left.setAttribute('data-phone-pin', String(c.pin_number || ''));
+      var card = row.querySelector('.comment-card') || row;
+      var replies = c.replies || [];
+      var last = replies[replies.length - 1];
+      card.setAttribute('data-phone-meta', replies.length
+        ? replies.length + (replies.length === 1 ? ' reply' : ' replies') + ' · ' + (last.author || 'You') + ' · ' + phoneTime(last.created_at)
+        : 'No replies yet · ' + phoneTime(c.created_at));
+    });
+    var badge = phone.bar.querySelector('.crit-phone-new');
+    badge.hidden = fresh <= 0;
+    badge.textContent = fresh + ' new';
+
+    // Thread view: show only this thread (a rule, so it survives panel re-renders).
+    var id = phone.view === 'thread' ? phone.pinId : null;
+    var sel = id ? '[data-comment-id="' + CSS.escape(id) + '"]' : null;
+    phone.filter.textContent = sel
+      ? '@media (max-width: 760px) {' +
+        ' #commentsPanel .comments-panel-file-cards > [data-comment-id]:not(' + sel + ') { display: none !important; }' +
+        ' #commentsPanel .comments-panel-file-group:not(:has(' + sel + ')) { display: none !important; } }'
+      : '';
+    if (!id) { phone.shown = ''; return; }
+    var pins = phoneRoutePins();
+    var idx = pins.findIndex(function (c) { return c.id === id; });
+    var pin = pins[idx] || phonePinById(id);
+    var anchor = pin && (pin.dom_anchor || pin.domAnchor);
+    phone.threadBar.querySelector('.crit-phone-pin').textContent = String((pin && pin.pin_number) || '?');
+    phone.threadBar.querySelector('.crit-phone-title').textContent = (anchor && anchor.accessible_name) || 'Comment';
+    phone.threadBar.querySelector('.crit-phone-pos').textContent = idx >= 0 ? (idx + 1) + '/' + pins.length : '';
+    phone.threadBar.querySelector('[data-act="prev"]').disabled = idx <= 0;
+    phone.threadBar.querySelector('[data-act="next"]').disabled = idx < 0 || idx >= pins.length - 1;
+    var replying = !!document.querySelector('#commentsPanel ' + sel + ' .crit-live-reply-composer');
+    document.documentElement.classList.toggle('crit-phone-replying', replying);
+    // Newest message in view when a thread opens or gains a message.
+    var shown = id + ':' + (pin && pin.replies ? pin.replies.length : 0);
+    if (shown !== phone.shown) {
+      phone.shown = shown;
+      requestAnimationFrame(function () {
+        var body = document.querySelector('#commentsPanel .comments-panel-body');
+        if (body) body.scrollTop = body.scrollHeight;
+      });
+    }
+  }
+
+  function phoneStep(delta) {
+    var pins = phoneRoutePins();
+    var idx = pins.findIndex(function (c) { return c.id === phone.pinId; });
+    var next = pins[idx + delta];
+    if (!next) return;
+    phoneSetView('thread', next.id, { replace: true });
+    if (state.openPinAndFocus) state.openPinAndFocus(next);
+  }
+
+  registerInstaller(function installPhoneUX() {
+    // Let the on-screen keyboard shrink the layout so the sheet rides above it.
+    var meta = document.querySelector('meta[name="viewport"]');
+    if (meta && !/interactive-widget/.test(meta.content)) {
+      meta.content += ', interactive-widget=resizes-content';
+    }
+    var panel = document.getElementById('commentsPanel');
+    if (!panel) return;
+
+    phone.filter = document.createElement('style');
+    phone.filter.id = 'critPhoneThreadFilter';
+    document.head.appendChild(phone.filter);
+
+    phone.bar = document.createElement('div');
+    phone.bar.id = 'critPhoneBar';
+    phone.bar.innerHTML = '<button type="button" class="crit-phone-threads" aria-label="Open comments">' +
+      '<b>Comments</b><span class="crit-phone-sub"></span><span class="crit-phone-new" hidden></span></button>' +
+      '<span class="crit-phone-hint"></span>';
+    phone.bar.querySelector('button').addEventListener('click', function () { phoneSetView('list'); });
+    document.body.appendChild(phone.bar);
+
+    var backdrop = document.createElement('div');
+    backdrop.id = 'critPhoneBackdrop';
+    backdrop.addEventListener('click', function () { phoneSetView('page'); });
+    document.body.appendChild(backdrop);
+
+    phone.threadBar = document.createElement('div');
+    phone.threadBar.id = 'critPhoneThreadBar';
+    phone.threadBar.innerHTML =
+      '<button type="button" data-act="list" aria-label="All comments">' + PHONE_ICON.back + '</button>' +
+      '<span class="crit-phone-pin"></span><div class="crit-phone-title"></div>' +
+      '<span class="crit-phone-pos"></span>' +
+      '<button type="button" data-act="prev" aria-label="Previous comment">' + PHONE_ICON.up + '</button>' +
+      '<button type="button" data-act="next" aria-label="Next comment">' + PHONE_ICON.down + '</button>' +
+      '<button type="button" data-act="close" aria-label="Close">' + PHONE_ICON.close + '</button>';
+    phone.threadBar.addEventListener('click', function (e) {
+      var act = e.target.closest('[data-act]');
+      if (!act) return;
+      var a = act.getAttribute('data-act');
+      if (a === 'list') phoneSetView('list', null, { replace: true });
+      else if (a === 'close') phoneSetView('page');
+      else phoneStep(a === 'next' ? 1 : -1);
+    });
+    panel.insertBefore(phone.threadBar, panel.firstChild);
+
+    // "Reply…" opens the thread's own reply box (a real tap, so the keyboard may open).
+    phone.stub = document.createElement('button');
+    phone.stub.type = 'button';
+    phone.stub.id = 'critPhoneReplyStub';
+    phone.stub.textContent = 'Reply…';
+    phone.stub.addEventListener('click', function () {
+      if (!phone.pinId) return;
+      var btn = document.querySelector('#commentsPanel [data-comment-id="' + CSS.escape(phone.pinId) + '"] button.crit-live-comment-reply');
+      if (btn) btn.click();
+    });
+    panel.appendChild(phone.stub);
+
+    // Keyboard up: the sheet takes the full height and the focused box scrolls into view.
+    panel.addEventListener('focusin', function (e) {
+      if (!isPhone() || !e.target.matches('textarea, input')) return;
+      document.documentElement.classList.add('crit-phone-typing');
+      // keyboard hints in placeholders mean nothing on a phone
+      if (e.target.classList.contains('crit-live-composer-body')) e.target.placeholder = 'Comment on this element…';
+      else if (e.target.placeholder) e.target.placeholder = e.target.placeholder.replace(/\s*\(Ctrl\+Enter[^)]*\)/, '');
+      setTimeout(function () { try { e.target.scrollIntoView({ block: 'center' }); } catch (_) { /* noop */ } }, 350);
+    });
+    panel.addEventListener('focusout', function () {
+      document.documentElement.classList.remove('crit-phone-typing');
+    });
+
+    window.addEventListener('popstate', function (e) {
+      if (!isPhone()) return;
+      var s = e.state && e.state.critPhone ? e.state : null;
+      phoneSetView(s ? s.critPhone : 'page', s && s.pin, { fromHistory: true });
+    });
+    if (phoneMQ && phoneMQ.addEventListener) {
+      phoneMQ.addEventListener('change', function () {
+        if (isPhone()) return;
+        // drop the sheet's history entries so Back isn't dead on desktop
+        var hs = history.state;
+        if (hs && hs.critPhone && hs.depth) { try { history.go(-hs.depth); } catch (_) { /* noop */ } }
+        document.documentElement.classList.remove('crit-phone-list', 'crit-phone-thread', 'crit-phone-typing', 'crit-phone-replying');
+        phone.view = 'page';
+        phone.pinId = null;
+        if (phone.filter) phone.filter.textContent = '';
+      });
+    }
+    phone.toast = document.createElement('div');
+    phone.toast.id = 'critPhoneToast';
+    phone.toast.setAttribute('role', 'status');
+    document.body.appendChild(phone.toast);
+
+    // Finish shows a short label on phone; keep stock's Finish Review / Approve meaning.
+    var finish = document.getElementById('finishBtn');
+    if (finish) {
+      var syncFinish = function () {
+        var t = (finish.textContent || '').trim();
+        finish.setAttribute('data-phone-label', /approve/i.test(t) ? 'Approve' : 'Finish');
+      };
+      syncFinish();
+      new MutationObserver(syncFinish).observe(finish, { childList: true, characterData: true, subtree: true });
+    }
+
+    registerPanelRefresh(phoneRender);
+    phoneModeChanged();
+    phoneRender();
+  });
+
+  // ============================================================
   // Browse/Comment toggle activation + set-mode dispatch to agent
   // ============================================================
   function setActiveModeButton() {
@@ -600,6 +861,7 @@
       b.classList.toggle('active', active);
       b.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
+    phoneModeChanged();
   }
 
   function modeHintDismissed() {
@@ -1987,6 +2249,7 @@
       });
       optimisticInsertComment(domAnchor.pathname, res);
       closeComposer();
+      if (res && res.id) phoneOpenThread(res.id);
       refreshCommentsForRoute(domAnchor.pathname);
     } catch (err) {
       if (errEl) {
@@ -2390,7 +2653,7 @@
     recordRoute(msg.pathname);
     var dl = window.crit && window.crit.live && window.crit.live.deeplink;
     if (dl && dl.shouldClearOnRouteChange(state, state.currentRoute)) {
-      try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (_) { /* noop */ }
+      try { history.replaceState(history.state, '', window.location.pathname + window.location.search); } catch (_) { /* noop */ }
       state.openPin = null;
     }
     pushPinsToAgent();
@@ -2404,12 +2667,13 @@
   }
 
   function handlePinClicked(pinId) {
+    phoneOpenThread(pinId);
     var pinObj = lookupPin && lookupPin(pinId);
     if (pinObj) {
       state.openPin = pinObj;
       var dlMod = window.crit && window.crit.live && window.crit.live.deeplink;
       if (dlMod) {
-        try { history.replaceState(null, '', dlMod.serializePinFragment(pinId)); } catch (_) { /* noop */ }
+        try { history.replaceState(history.state, '', dlMod.serializePinFragment(pinId)); } catch (_) { /* noop */ }
       }
     }
     if (threadScrollAPI && threadScrollAPI.scrollThreadToPin) {
@@ -2676,7 +2940,7 @@
     state.openPin = pin;
     var dl = window.crit.live.deeplink;
     if (dl) {
-      try { history.replaceState(null, '', dl.serializePinFragment(pin.id)); } catch (_) { /* noop */ }
+      try { history.replaceState(history.state, '', dl.serializePinFragment(pin.id)); } catch (_) { /* noop */ }
     }
     state.pendingFlashOnLoad = false;
     state.pendingPinId = null;
@@ -2722,6 +2986,7 @@
   // focused when the new document's agent is ready (or an SPA route changes).
   function openPinAndFocus(pin) {
     if (!pin || !pin.id) return;
+    phoneOpenThread(pin.id);
     state.pendingPinId = pin.id;
     state.pendingFlashOnLoad = false;
     state.pendingCardHighlightClear = true;
@@ -2751,7 +3016,7 @@
     state.openPin = pin;
     var dl = window.crit.live.deeplink;
     if (dl) {
-      try { history.replaceState(null, '', dl.serializePinFragment(pin.id)); } catch (_) { /* noop */ }
+      try { history.replaceState(history.state, '', dl.serializePinFragment(pin.id)); } catch (_) { /* noop */ }
     }
   }
   state.openPin_ = state.openPin_ || openPin;

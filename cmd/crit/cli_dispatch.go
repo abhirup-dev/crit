@@ -129,6 +129,8 @@ Options:
       --cookie-file <path> Read cookies from a file
       --cdp-url <url>      Reuse cookies from Chrome DevTools
       --share-url <url>    Share service URL
+      --viewport <preset>  Starting viewport: mobile, tablet, desktop or fit
+                           (adds ?viewport= to the review URL)
       --no-open            Do not open a browser
   -q, --quiet              On success, suppress connect/start status, tips, and session summary`},
 	{name: "preview", handler: runPreview, help: `Usage: crit preview [options] <file.html|file.excalidraw>

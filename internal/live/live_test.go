@@ -536,6 +536,23 @@ func TestParseLiveCLIFlags(t *testing.T) {
 	if len(f.cookieFlags) != 2 || f.cookieFlags[0] != "a=1" || f.cookieFlags[1] != "b=2" {
 		t.Fatalf("cookieFlags = %v", f.cookieFlags)
 	}
+	if f.viewport != "" {
+		t.Fatalf("viewport = %q, want empty by default", f.viewport)
+	}
+}
+
+func TestLiveViewportFlag_ReachesDaemonArgs(t *testing.T) {
+	f := parseLiveCLIFlags([]string{"--viewport", "mobile", "http://localhost:3000"})
+	if f.viewport != "mobile" {
+		t.Fatalf("viewport = %q", f.viewport)
+	}
+	args := buildLiveDaemonArgs(f.origin, "", f, Config{}, false)
+	if !containsArgPair(args, "--live-viewport", "mobile") {
+		t.Fatalf("missing --live-viewport: %v", args)
+	}
+	if none := buildLiveDaemonArgs("http://localhost:3000", "", liveCLIFlags{}, Config{}, false); containsArgPair(none, "--live-viewport", "") {
+		t.Fatalf("--live-viewport passed without --viewport: %v", none)
+	}
 }
 
 func TestBuildLiveDaemonArgs(t *testing.T) {
@@ -705,7 +722,7 @@ func TestConnectToLiveDaemon_LaunchesBrowserWhenNoneAttached(t *testing.T) {
 		return false
 	}
 
-	if !connectToLiveDaemon(key, false, "custom-open", false) {
+	if !connectToLiveDaemon(key, false, "custom-open", false, "") {
 		t.Fatal("connectToLiveDaemon returned false")
 	}
 	if !clientRan {
@@ -757,7 +774,7 @@ func TestConnectToLiveDaemon_RespectsNoOpen(t *testing.T) {
 	}
 	runLiveClient = func(daemon.SessionEntry, string, bool) bool { return false }
 
-	if !connectToLiveDaemon(key, true, "custom-open", false) {
+	if !connectToLiveDaemon(key, true, "custom-open", false, "") {
 		t.Fatal("connectToLiveDaemon returned false")
 	}
 	if browserOpenCalls != 0 {
@@ -1546,7 +1563,7 @@ func TestConnectToLiveDaemon_QuietSuppressesStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Stderr = w
-	ok := connectToLiveDaemon(key, true, "", true)
+	ok := connectToLiveDaemon(key, true, "", true, "")
 	w.Close()
 	os.Stderr = old
 	var buf bytes.Buffer
