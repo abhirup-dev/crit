@@ -57,7 +57,7 @@ test.describe('live-mode shell — bootstrap', () => {
         hasRoutes: Array.isArray(d.routes),
         hasCurrentRoute: typeof d.currentRoute === 'string',
         hasViewport: typeof d.viewport === 'object',
-        hasMode: d.mode === 'pin',
+        hasMode: d.mode === 'navigate',
         hasComments: Array.isArray(d.comments),
         // State.pinModeEnabled defaults to false; the chrome flips the Pin
         // button's `disabled` attr via agent-ready but never mutates this
@@ -90,6 +90,8 @@ test.describe('live-mode shell — viewport selector', () => {
     await expect(group).toHaveClass(/scope-toggle/);
     await expect(group.locator('.toggle-btn')).toHaveCount(4);
     await expect(group.locator('.toggle-btn.active')).toHaveCount(1);
+    // Fit is the default (fork: abhirup-dev/crit).
+    await expect(group.locator('.toggle-btn[data-viewport="fit"]')).toHaveClass(/active/);
 
     const frame = page.locator('.crit-live-iframe-frame');
     await setViewportPreset(page, 'mobile');
@@ -106,27 +108,31 @@ test.describe('live-mode shell — viewport selector', () => {
 
 test.describe('live-mode shell — Pin/Navigate toggle', () => {
   // R4: uses .diff-mode-toggle + .toggle-btn; pin uses native disabled attr.
-  // The agent-ready handshake enables Pin, and live mode launches in
-  // Comment (pin) mode by default.
+  // The agent-ready handshake enables Pin; live mode launches in Browse
+  // (navigate) mode by default (fork: abhirup-dev/crit).
   test('mode toggle enables Comment after agent-ready and describes both modes', async ({ page }) => {
     await page.goto('/live');
     const group = page.locator('#liveModeToggle');
     await expect(group).toHaveClass(/diff-mode-toggle/);
     await expect(group.locator('.toggle-btn')).toHaveCount(2);
     const pinBtn = group.locator('button[data-mode="pin"]');
+    const navBtn = group.locator('button[data-mode="navigate"]');
     await expect(pinBtn).toBeEnabled();
-    await expect(pinBtn).toHaveClass(/active/);
-    await expect(group.locator('button[data-mode="navigate"]')).toHaveText('Browse');
+    await expect(navBtn).toHaveClass(/active/);
+    await expect(pinBtn).not.toHaveClass(/active/);
+    await expect(navBtn).toHaveText('Browse');
     await expect(pinBtn).toContainText('P');
     await expect(pinBtn).toContainText('Comment');
     await expect(page.locator('#liveModeHint')).toBeVisible();
+    await expect(page.locator('#liveModeHint')).toContainText('Browsing');
+    await expect(page.locator('#liveModeHint')).toContainText('double-click an element');
+    await expect(page.locator('#liveModeHint')).toHaveAttribute('data-mode', 'navigate');
+
+    await pinBtn.click();
+    await expect(page.locator('#liveModeHint')).toBeVisible();
     await expect(page.locator('#liveModeHint')).toContainText('Commenting');
     await expect(page.locator('#liveModeHint')).toContainText('leave feedback');
-
-    await group.locator('button[data-mode="navigate"]').click();
-    await expect(page.locator('#liveModeHint')).toBeVisible();
-    await expect(page.locator('#liveModeHint')).toContainText('Browsing');
-    await expect(page.locator('#liveModeHint')).toHaveAttribute('data-mode', 'navigate');
+    await expect(page.locator('#liveModeHint')).toHaveAttribute('data-mode', 'pin');
   });
 });
 

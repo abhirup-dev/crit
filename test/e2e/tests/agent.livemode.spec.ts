@@ -36,18 +36,18 @@ test.describe('live-mode agent — boot + handshake', () => {
     await waitForAgentReady(page);
     const iframe = getIframe(page);
     // Capture mode before, post a foreign-source set-mode, verify mode unchanged.
-    // Live mode defaults to Comment (pin); a dropped message must not flip it.
+    // Live mode defaults to Browse (navigate); a dropped message must not flip it.
     await iframe.locator('body').evaluate(() => {
       // Posting to self bypasses the parent-source guard and should be dropped.
-      window.postMessage({ type: 'set-mode', value: 'navigate' }, '*');
+      window.postMessage({ type: 'set-mode', value: 'pin' }, '*');
     });
-    // Allow a microtask flush; mode must remain 'pin'.
+    // Allow a microtask flush; mode must remain 'navigate'.
     await expect.poll(
       () => iframe.locator('body').evaluate(() => {
         return (window as unknown as { __critAgentState?: { mode?: string } })
           .__critAgentState?.mode ?? 'unknown';
       }),
-    ).toBe('pin');
+    ).toBe('navigate');
   });
 
   test('agent posts to the verified API origin, not "*"', async ({ page }) => {
@@ -79,8 +79,7 @@ test.describe('live-mode agent — boot + handshake', () => {
 
   test('P toggles Comment mode while the iframe owns focus', async ({ page }) => {
     await waitForAgentReady(page);
-    // Start from Browse so P has something to flip into Comment.
-    await page.locator('#liveModeToggle button[data-mode="navigate"]').click();
+    // Live mode starts in Browse, so P has something to flip into Comment.
     await expect(page.locator('#liveModeToggle button[data-mode="navigate"]')).toHaveClass(/active/);
     const target = getIframe(page).locator('#primary-btn');
     await target.focus();
@@ -460,3 +459,70 @@ test.describe('live-mode agent — end-to-end pin flow', () => {
 // E2E test for it has been removed alongside the tray. crit-agent.js's
 // reanchor state machine remains covered at the unit level in
 // frontend/__tests__/live-mode-reanchor-click.test.js.
+
+// Fork (abhirup-dev/crit): live mode starts in Browse, and a double-click in
+// the page pins the element (switching to Comment) without the page acting
+// twice. Rules: web/agent-browse-pin.js.
+test.describe('live-mode agent — Browse double-click pins', () => {
+  test.beforeEach(async ({ request }) => {
+    await clearAllLivePins(request);
+  });
+
+  async function agentMode(page: import('@playwright/test').Page): Promise<string | undefined> {
+    return getIframe(page).locator('body').evaluate(() => {
+      return (window as unknown as { __critAgentState?: { mode?: string } }).__critAgentState?.mode;
+    });
+  }
+
+  test('double-click on an element opens the composer in Comment mode', async ({ page }) => {
+    await waitForAgentReady(page);
+    await expect(page.locator('#liveModeToggle button[data-mode="navigate"]')).toHaveClass(/active/);
+    await getIframe(page).locator('#title').dblclick();
+    await expect(page.locator('.crit-live-composer-chip')).toContainText(/Upstream/);
+    await expect(page.locator('#liveModeToggle button[data-mode="pin"]')).toHaveClass(/active/);
+    await expect.poll(() => agentMode(page)).toBe('pin');
+  });
+
+  test('double-click on a link pins it instead of following it', async ({ page }) => {
+    await waitForAgentReady(page);
+    await getIframe(page).locator('#dash-link').dblclick();
+    await expect(page.locator('.crit-live-composer-chip')).toContainText(/Dashboard/);
+    // The first click was held; it must never be replayed. Watch for longer
+    // than the hold window (250ms).
+    for (let i = 0; i < 6; i++) {
+      await expect(page.locator('#liveRouteName')).toHaveText('/');
+      await expect(getIframe(page).locator('#dash-link')).toBeVisible();
+      await page.waitForTimeout(100);
+    }
+  });
+
+  test('double-click on a button runs its click once, then pins it', async ({ page }) => {
+    await waitForAgentReady(page);
+    const iframe = getIframe(page);
+    await iframe.locator('body').evaluate(() => {
+      const w = window as unknown as { __critClicks: number };
+      w.__critClicks = 0;
+      document.getElementById('secondary-btn')!.addEventListener('click', () => { w.__critClicks++; });
+    });
+    await iframe.locator('#secondary-btn').dblclick();
+    await expect(page.locator('.crit-live-composer-chip')).toContainText(/Secondary/);
+    const clicks = await iframe.locator('body').evaluate(() => (window as unknown as { __critClicks: number }).__critClicks);
+    expect(clicks).toBe(1);
+  });
+
+  test('single click on an ordinary element is not held or swallowed', async ({ page }) => {
+    await waitForAgentReady(page);
+    const iframe = getIframe(page);
+    await iframe.locator('body').evaluate(() => {
+      const w = window as unknown as { __critClicks: number };
+      w.__critClicks = 0;
+      document.getElementById('primary-btn')!.addEventListener('click', () => { w.__critClicks++; });
+    });
+    await iframe.locator('#primary-btn').click();
+    // Read right after the click returns: a held click (250ms) would still be 0.
+    const clicks = await iframe.locator('body').evaluate(() => (window as unknown as { __critClicks: number }).__critClicks);
+    expect(clicks).toBe(1);
+    await expect(page.locator('.crit-live-composer')).toHaveCount(0);
+    expect(await agentMode(page)).toBe('navigate');
+  });
+});

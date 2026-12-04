@@ -25,6 +25,18 @@ test('dispatcher routes selection to onSelection', () => {
   assert.deepEqual(events, ['ready', ['sel', 'body'], ['err', 'shadow-dom'], 'menu', ['focus', true], ['shortcut', 'p']]);
 });
 
+test('dispatcher passes enter_pin to onSelection', () => {
+  const calls = [];
+  const d = makeMessageDispatcher({ onSelection: (a, p, r, enterPin) => calls.push(enterPin) });
+  const dom_anchor = {
+    pathname: '/x', css_selector: 'body', tag_chain: ['BODY'],
+    outer_html: '<body></body>', viewport_width: 1, viewport_height: 1,
+  };
+  d({ type: 'selection', dom_anchor });
+  d({ type: 'selection', dom_anchor, enter_pin: true });
+  assert.deepEqual(calls, [false, true]);
+});
+
 test('dispatcher ignores invalid messages silently', () => {
   let count = 0;
   const d = makeMessageDispatcher({ onAgentReady: () => count++ });

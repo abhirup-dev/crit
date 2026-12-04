@@ -23,6 +23,7 @@
   var batcherAPI = window.crit && window.crit.agent && window.crit.agent.batcher;
   var resolutionAPI = window.crit && window.crit.agent && window.crit.agent.resolution;
   var ReanchorStateCtor = window.crit && window.crit.agent && window.crit.agent.reanchorState && window.crit.agent.reanchorState.ReanchorState;
+  var browsePin = window.crit && window.crit.agent && window.crit.agent.browsePin;
 
   var _flashTimer = null; // Track flash-marker timeout to prevent stacking
 
@@ -371,6 +372,7 @@
     if (state.mode === value) return;
     state.mode = value;
     if (value === 'pin') {
+      cancelHeldClick();
       attachHoverListeners();
       attachClickCapture();
     } else {
@@ -540,6 +542,13 @@
     if (!target) return;
     ev.preventDefault();
     ev.stopPropagation();
+    selectTarget(target, ev, false);
+  }
+
+  // Pin target (the element under the pointer of ev) and tell the chrome.
+  // enterPin: the selection came from a Browse-mode double-click, so the
+  // chrome switches to Comment mode as it opens the composer.
+  function selectTarget(target, ev, enterPin) {
     // Shadow DOM fallback: browsers retarget elementFromPoint() to the shadow
     // host, so `target` is already the host element. If the real click landed
     // inside a shadow tree (detected via composedPath), pin to the host instead
@@ -555,8 +564,88 @@
       if (label) anchor.accessible_name = '<' + hostTag + '> › ' + label;
     }
     showOverlayFor(shadowFallback && deep ? deep : target);
-    state.pendingSelection = { target: target, anchor: anchor, pointer: { x: ev.clientX, y: ev.clientY } };
+    state.pendingSelection = { target: target, anchor: anchor, pointer: { x: ev.clientX, y: ev.clientY }, enterPin: !!enterPin };
     emitSelection();
+  }
+
+  // ---------- Browse mode: double-click to pin (fork: abhirup-dev/crit) ----------
+  // Rules live in agent-browse-pin.js. Listeners sit on window (capture) so
+  // they run before the page's own handlers, and return at once outside
+  // Browse mode or while a re-anchor click is armed.
+  var heldClick = null;   // { target, init, timer } — a link/submit click waiting out HOLD_MS
+  var replayingClick = false;
+
+  function browseActive() {
+    return !!browsePin && state.mode === 'navigate' && !(state.reanchor && state.reanchor.armed);
+  }
+
+  function cancelHeldClick() {
+    if (!heldClick) return;
+    clearTimeout(heldClick.timer);
+    heldClick = null;
+  }
+
+  // Re-dispatch the held click on the element the user clicked. A dispatched
+  // click runs the page's handlers and the link/submit default action.
+  function replayHeldClick() {
+    var held = heldClick;
+    heldClick = null;
+    if (!held || !held.target.isConnected || !browseActive()) return;
+    replayingClick = true;
+    try {
+      held.target.dispatchEvent(new MouseEvent('click', held.init));
+    } finally {
+      replayingClick = false;
+    }
+  }
+
+  function onBrowseClick(ev) {
+    if (replayingClick || !browseActive()) return;
+    var deep = deepestElementFromEvent(ev) || ev.target;
+    if (browsePin.isRepeatClick(ev, deep)) {
+      // The second click of a double-click: the dblclick that follows pins.
+      cancelHeldClick();
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      return;
+    }
+    var hold = browsePin.holdTarget(ev, deep);
+    if (!hold) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    cancelHeldClick();
+    heldClick = {
+      target: deep,
+      init: {
+        bubbles: true, cancelable: true, composed: true, view: window, detail: 1, button: 0,
+        clientX: ev.clientX, clientY: ev.clientY, screenX: ev.screenX, screenY: ev.screenY,
+      },
+      timer: setTimeout(replayHeldClick, browsePin.HOLD_MS),
+    };
+  }
+
+  // A double-click selects a word; skip that unless it lands in a text field.
+  function onBrowseMouseDown(ev) {
+    if (!browseActive()) return;
+    if (browsePin.isRepeatClick(ev, deepestElementFromEvent(ev) || ev.target)) ev.preventDefault();
+  }
+
+  function onBrowseDblClick(ev) {
+    if (!browseActive()) return;
+    var deep = deepestElementFromEvent(ev) || ev.target;
+    if (!browsePin.shouldPin(ev, deep)) return;
+    var target = topElementAt(ev.clientX, ev.clientY);
+    if (!target || !browsePin.shouldPin(ev, target)) return;
+    cancelHeldClick();
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    selectTarget(target, ev, true);
+  }
+
+  if (browsePin) {
+    window.addEventListener('click', onBrowseClick, true);
+    window.addEventListener('mousedown', onBrowseMouseDown, true);
+    window.addEventListener('dblclick', onBrowseDblClick, true);
   }
 
   function suppressInPinMode(ev) {
@@ -604,6 +693,7 @@
       dom_anchor: sel.anchor,
       pointer: sel.pointer,
     };
+    if (sel.enterPin) msg.enter_pin = true;
     // Phase D: if in re-anchor mode, attach reanchor_for and exit one-shot capture.
     if (state.reanchor && state.reanchor.armed) {
       var pinId = state.reanchor.consume();

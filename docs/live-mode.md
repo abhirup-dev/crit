@@ -27,8 +27,14 @@ failure modes, and framework-specific setup for local apps.
    used to reach the proxy (e.g. `http://localhost:3195/crit-agent.js`), then
    posts `agent-ready` to the parent chrome.
 5. Only after `agent-ready` does Crit enable Comment/Pin. Live mode launches
-   in Comment mode by default; until the agent is ready the Comment button
-   stays disabled.
+   in Browse mode with the Fit viewport; until the agent is ready the Comment
+   button stays disabled.
+
+In Browse mode the page works as usual, and a double-click on an element
+switches to Comment and opens the composer on it. To make that work on links
+and form submit buttons, a plain left click on one waits 250ms before it runs,
+so a double-click pins the link instead of following it. Every other click runs
+at once. Double-clicking in a text field still selects a word.
 
 If step 3 or 4 fails, you get the connection-unavailable Flash (Browse still
 works). Fix the upstream issue and reload Crit - see the checklist below.
@@ -101,7 +107,8 @@ loopback host with no public URL.
 lives in the URL, so it also applies when you open the printed link on another
 device or reconnect to a running daemon. It wins over the viewport you last
 picked in the UI, but it is not saved over it: open `/live` without the query
-and your own choice comes back.
+and your own choice comes back. With no flag and no saved choice, live mode
+starts at Fit.
 
 ### Hydration / LiveView / HMR oddities
 

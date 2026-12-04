@@ -9,7 +9,7 @@ test.describe('navigation — link, pushState, redirects (Scenarios 10–13)', (
   test('link click in iframe lands on /dashboard', async ({ page }) => {
     await page.goto('/live');
     await waitForAgentReady(page);
-    // Default Comment mode intercepts clicks for pinning — Browse first.
+    // Live mode starts in Browse; make sure, since Comment mode intercepts clicks.
     await exitPinMode(page);
     await expect(getIframe(page).locator('#dash-link')).toBeVisible();
     await getIframe(page).locator('#dash-link').click();

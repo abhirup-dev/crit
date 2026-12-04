@@ -72,6 +72,10 @@
         if (msg.reanchor_for !== undefined && !isString(msg.reanchor_for)) {
           return { ok: false, reason: 'selection.reanchor_for' };
         }
+        // enter_pin: Browse-mode double-click; the chrome switches to Comment.
+        if (msg.enter_pin !== undefined && !isBool(msg.enter_pin)) {
+          return { ok: false, reason: 'selection.enter_pin' };
+        }
         return { ok: true };
       }
       case A2C.PIN_RESOLUTION_RESULT: {
