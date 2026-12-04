@@ -85,6 +85,8 @@ jobs:
             dist/checksums.txt
 
       - name: Update Homebrew formula
+        # Upstream's tap only; fork releases (abhirup-dev/crit) are installed via mise.
+        if: github.repository == 'tomasz-tomczyk/crit'
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           TAG: ${{ github.ref_name }}

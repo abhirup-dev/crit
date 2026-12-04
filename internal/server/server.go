@@ -480,9 +480,24 @@ func (s *Server) CheckForUpdates() {
 	if err := json.Unmarshal(body, &release); err != nil || release.TagName == "" {
 		return
 	}
+	// Fork builds are tagged <upstream-tag>-abhirup.N. Only flag an update when
+	// upstream has released something newer than the tag the fork is built on.
+	if forkUpstreamBase(s.currentVersion) == strings.TrimPrefix(release.TagName, "v") {
+		return
+	}
 	s.versionMu.Lock()
 	s.latestVersion = release.TagName
 	s.versionMu.Unlock()
+}
+
+// forkUpstreamBase returns the upstream version a fork build is based on
+// ("v0.24.0-abhirup.2" -> "0.24.0"), or "" for a non-fork version.
+func forkUpstreamBase(version string) string {
+	base, _, ok := strings.Cut(strings.TrimPrefix(version, "v"), "-abhirup.")
+	if !ok {
+		return ""
+	}
+	return base
 }
 
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo // Response reflects multiple independent runtime capabilities.

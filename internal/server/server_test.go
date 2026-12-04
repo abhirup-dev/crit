@@ -1491,6 +1491,29 @@ func TestCheckForUpdates(t *testing.T) {
 	}
 }
 
+func TestCheckForUpdates_ForkBuild(t *testing.T) {
+	for _, tc := range []struct{ current, upstream, want string }{
+		{"v0.24.0-abhirup.1", "v0.24.0", ""},
+		{"v0.24.0-abhirup.3", "v0.25.0", "v0.25.0"},
+	} {
+		gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `{"tag_name":%q}`, tc.upstream)
+		}))
+		s, _ := newTestServer(t)
+		s.currentVersion = tc.current
+		s.githubAPIURL = gh.URL
+		s.CheckForUpdates()
+		gh.Close()
+
+		s.versionMu.RLock()
+		got := s.latestVersion
+		s.versionMu.RUnlock()
+		if got != tc.want {
+			t.Errorf("current %s, upstream %s: latestVersion = %q, want %q", tc.current, tc.upstream, got, tc.want)
+		}
+	}
+}
+
 func TestCheckForUpdates_SkipsDevVersion(t *testing.T) {
 	s, _ := newTestServer(t)
 	s.currentVersion = "dev"
