@@ -131,7 +131,7 @@
       var empty = document.createElement('div');
       empty.className = 'comments-panel-empty';
       if (withHint) {
-        empty.innerHTML = msg + '<br>Switch to Pin mode and click an element to leave a comment.';
+        empty.innerHTML = msg + '<br>Double-click an element on the page, or switch to Comment mode and click one, to leave a comment.';
       } else {
         empty.textContent = msg;
       }

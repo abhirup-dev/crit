@@ -4779,7 +4779,7 @@ func TestLiveRoutes_NotGatedByWithReady(t *testing.T) {
 		"/agent-scroll-utils.js",
 		"/agent-marker-overlay.js", "/agent-mutation-batcher.js",
 		"/agent-resolution.js", "/agent-reanchor-state.js",
-		"/agent-marker.css",
+		"/agent-browse-pin.js", "/agent-marker.css",
 	} {
 		t.Run(path, func(t *testing.T) {
 			req := httptest.NewRequest("GET", path, nil)

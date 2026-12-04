@@ -45,7 +45,7 @@ export async function enterPinMode(page: Page): Promise<void> {
   const pinBtn = page.locator('#liveModeToggle button[data-mode="pin"]');
   await expect(pinBtn).toBeVisible();
   await expect(pinBtn).toBeEnabled();
-  // Default launch mode is Comment (pin). Only click when Browse is active.
+  // Live mode launches in Browse; click Comment unless it is already active.
   if (!(await pinBtn.evaluate((el) => el.classList.contains('active')))) {
     await pinBtn.click();
   }

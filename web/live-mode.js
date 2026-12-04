@@ -39,8 +39,9 @@
     session: null,
     routes: [],
     currentRoute: '/',
-    viewport: { w: 1280, h: 800, key: 'desktop' },
-    mode: 'pin',
+    viewport: { w: 0, h: 0, key: 'fit' },
+    // Fork default: start in Browse; a double-click in the page pins.
+    mode: 'navigate',
     comments: [],
     pinModeEnabled: false,
     agentConnectionState: 'connecting',
@@ -187,18 +188,18 @@
       vp.innerHTML =
         '<button type="button" class="toggle-btn" data-viewport="mobile" aria-pressed="false" title="Mobile 390">Mobile</button>' +
         '<button type="button" class="toggle-btn" data-viewport="tablet" aria-pressed="false" title="Tablet 768">Tablet</button>' +
-        '<button type="button" class="toggle-btn active" data-viewport="desktop" aria-pressed="true" title="Desktop 1280">Desktop</button>' +
-        '<button type="button" class="toggle-btn" data-viewport="fit" aria-pressed="false" title="Fit pane">Fit</button>';
+        '<button type="button" class="toggle-btn" data-viewport="desktop" aria-pressed="false" title="Desktop 1280">Desktop</button>' +
+        '<button type="button" class="toggle-btn active" data-viewport="fit" aria-pressed="true" title="Fit pane">Fit</button>';
 
       // Mode toggle (R4): .diff-mode-toggle + .toggle-btn; pin uses native disabled.
-      // Default to Comment mode; the button stays disabled until agent-ready.
+      // Default to Browse mode; Comment stays disabled until agent-ready.
       var md = document.createElement('div');
       md.className = 'diff-mode-toggle';
       md.id = 'liveModeToggle';
       md.setAttribute('aria-label', 'Interaction mode');
       md.innerHTML =
-        '<button type="button" class="toggle-btn" data-mode="navigate" aria-pressed="false">Browse</button>' +
-        '<button type="button" class="toggle-btn active" data-mode="pin" disabled title="Loading…" aria-pressed="true" aria-label="Comment mode"><kbd id="liveModeShortcut"></kbd><span>Comment</span></button>';
+        '<button type="button" class="toggle-btn active" data-mode="navigate" aria-pressed="true">Browse</button>' +
+        '<button type="button" class="toggle-btn" data-mode="pin" disabled title="Loading…" aria-pressed="false" aria-label="Comment mode"><kbd id="liveModeShortcut"></kbd><span>Comment</span></button>';
 
       // Connection status chip (connecting / unavailable only — ready is silent).
       var connStatus = document.createElement('div');
@@ -510,15 +511,18 @@
     return !!(files && files.length && /\.excalidraw(\.json)?$/i.test(files[0].path));
   }
 
+  // Fork: only a viewport the user clicked is saved, under its own key.
+  // Upstream's 'live_viewport' was written on every load (even the default),
+  // so it cannot tell a choice from the old Desktop default; it is ignored.
+  var VIEWPORT_SETTING = 'live_viewport_choice';
+
   function applyViewport(vp, opts) {
     state.viewport = { w: vp.w, h: vp.h, key: vp.key };
-    // Persist viewport key in crit-settings cookie. Skip 'custom'
-    // (drag-resize) so the next session restarts at the nearest preset.
-    // opts.persist === false: a ?viewport= preset from the URL, which must not
-    // overwrite the user's own saved choice.
-    if (vp.key && vp.key !== 'custom' && !isCanvasPreview() && shared && shared.setSetting
-      && !(opts && opts.persist === false)) {
-      try { shared.setSetting('live_viewport', vp.key); } catch (_) { /* noop */ }
+    // opts.persist: a click on a viewport preset. Never 'custom' (drag-resize),
+    // a ?viewport= preset from the URL, or a canvas preview.
+    if (opts && opts.persist && vp.key && vp.key !== 'custom' && !isCanvasPreview()
+      && shared && shared.setSetting) {
+      try { shared.setSetting(VIEWPORT_SETTING, vp.key); } catch (_) { /* noop */ }
     }
     var paneRect = els.pane.getBoundingClientRect();
     var w, h;
@@ -569,19 +573,19 @@
       if (!btn) return;
       var key = btn.dataset.viewport;
       var vp = VIEWPORTS.find(function (v) { return v.key === key; });
-      if (vp) applyViewport(vp);
+      if (vp) applyViewport(vp, { persist: true });
     });
-    // Hydrate viewport: ?viewport= (from `crit live --viewport`) > persisted > desktop.
+    // Hydrate viewport: ?viewport= (from `crit live --viewport`) > clicked choice > fit.
     var urlKey = null;
     try { urlKey = new URLSearchParams(window.location.search).get('viewport'); } catch (_) { /* noop */ }
     var urlPreset = urlKey && urlKey !== 'custom'
       ? VIEWPORTS.find(function (v) { return v.key === urlKey; }) : null;
     var savedKey = isCanvasPreview() ? 'fit'
-      : (shared && shared.getSetting) ? shared.getSetting('live_viewport', 'desktop') : 'desktop';
+      : (shared && shared.getSetting) ? shared.getSetting(VIEWPORT_SETTING, 'fit') : 'fit';
     var initial = (!isCanvasPreview() && urlPreset)
       || VIEWPORTS.find(function (v) { return v.key === savedKey; })
-      || VIEWPORTS.find(function (v) { return v.key === 'desktop'; });
-    applyViewport(initial, initial === urlPreset ? { persist: false } : undefined);
+      || VIEWPORTS.find(function (v) { return v.key === 'fit'; });
+    applyViewport(initial);
 
     window.addEventListener('resize', function () {
       if (state.viewport.key === 'fit') applyViewport({ key: 'fit', w: 0, h: 0, label: 'Fit' });
@@ -910,13 +914,13 @@
         body.appendChild(pinKbd);
         body.append(' to browse.');
       } else if (binding) {
-        body.append(' — press ');
+        body.append(' — double-click an element or press ');
         var navKbd = document.createElement('kbd');
         navKbd.textContent = bindingLabel;
         body.appendChild(navKbd);
-        body.append(' or choose Comment to leave feedback.');
+        body.append(' to leave feedback.');
       } else {
-        body.append(' — choose Comment to leave feedback.');
+        body.append(' — double-click an element or choose Comment to leave feedback.');
       }
     }
     var commentBtn = els.modeToggle && els.modeToggle.querySelector('.toggle-btn[data-mode="pin"]');
@@ -2317,11 +2321,14 @@
     }
   }
 
-  function handleSelection(domAnchor, pointer, reanchorFor) {
+  function handleSelection(domAnchor, pointer, reanchorFor, enterPin) {
     if (reanchorFor) {
       handleReanchorSelection(reanchorFor, domAnchor);
       return;
     }
+    // Browse-mode double-click: switch to Comment as if the user had clicked
+    // the element there.
+    if (enterPin && state.mode !== 'pin') setMode('pin');
     var sizeMod = window.crit.live.size;
     if (sizeMod && sizeMod.selectionTooLarge(domAnchor)) {
       showToast('selection too large to save');

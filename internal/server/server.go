@@ -50,6 +50,7 @@ var AgentScriptFiles = []string{
 	"agent-mutation-batcher.js",
 	"agent-resolution.js",
 	"agent-reanchor-state.js",
+	"agent-browse-pin.js",
 	"crit-agent.js",
 }
 

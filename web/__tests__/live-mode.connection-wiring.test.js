@@ -19,8 +19,31 @@ test('live-mode.js defaults agentConnectionState to connecting', () => {
   includes('agentConnectionState: \'connecting\'');
 });
 
-test('live-mode.js defaults to Comment (pin) mode', () => {
-  includes('mode: \'pin\'');
+test('live-mode.js defaults to Browse (navigate) mode', () => {
+  includes('mode: \'navigate\'');
+  excludes('mode: \'pin\'');
+  includes('class="toggle-btn active" data-mode="navigate" aria-pressed="true"');
+  includes('class="toggle-btn" data-mode="pin" disabled');
+});
+
+test('live-mode.js defaults the viewport to Fit and saves only clicked presets', () => {
+  includes('viewport: { w: 0, h: 0, key: \'fit\' }');
+  includes('class="toggle-btn active" data-viewport="fit" aria-pressed="true"');
+  includes('shared.getSetting(VIEWPORT_SETTING, \'fit\')');
+  includes('applyViewport(vp, { persist: true })');
+  // The upstream key was written on every load, so it is no longer read.
+  excludes('getSetting(\'live_viewport\'');
+});
+
+test('Browse-mode double-click selection switches the chrome to Comment', () => {
+  includes('function handleSelection(domAnchor, pointer, reanchorFor, enterPin)');
+  includes('if (enterPin && state.mode !== \'pin\') setMode(\'pin\');');
+});
+
+test('crit-agent.js pins on a Browse-mode double-click', () => {
+  assert.ok(agentSrc.includes('window.addEventListener(\'dblclick\', onBrowseDblClick, true)'));
+  assert.ok(agentSrc.includes('selectTarget(target, ev, true)'));
+  assert.ok(agentSrc.includes('if (sel.enterPin) msg.enter_pin = true;'));
 });
 
 test('live-mode.js declares connection controller variable', () => {

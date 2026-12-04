@@ -139,6 +139,21 @@ test('selection accepts optional reanchor_for', () => {
   assert.equal(validateMessage(sel).ok, false);
 });
 
+test('selection accepts optional boolean enter_pin (Browse double-click)', () => {
+  const sel = {
+    type: 'selection',
+    dom_anchor: {
+      pathname: '/x', css_selector: 'h1', tag_chain: ['H1'],
+      outer_html: '<h1/>', viewport_width: 1280, viewport_height: 800,
+    },
+    pointer: { x: 1, y: 2 },
+    enter_pin: true,
+  };
+  assert.deepEqual(validateMessage(sel), { ok: true });
+  sel.enter_pin = 'yes';
+  assert.equal(validateMessage(sel).ok, false);
+});
+
 test('set-viewport requires positive integer width and height', () => {
   assert.equal(validateMessage({ type: 'set-viewport', width: 1280, height: 800 }).ok, true);
   assert.equal(validateMessage({ type: 'set-viewport', width: 0, height: 800 }).ok, false);
