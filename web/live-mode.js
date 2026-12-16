@@ -2227,6 +2227,15 @@
     // Intentional: do not change state.mode here — keep Pin mode for rapid pinning.
   }
 
+  function escapePinMode() {
+    var ta = document.querySelector('.crit-live-composer-body');
+    if (ta) {
+      if (ta.value.trim() && !window.confirm('Discard pin?')) return;
+      closeComposer();
+    }
+    if (state.mode === 'pin') setMode('navigate');
+  }
+
   async function saveComposer(domAnchor) {
     var host = document.querySelector('.crit-live-composer-host');
     if (!host) return;
@@ -2369,15 +2378,6 @@
           e.preventDefault();
           saveComposer(domAnchor);
           return;
-        }
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          var dirty = ta.value.trim().length > 0;
-          if (dirty) {
-            var ok = window.confirm('Discard pin?');
-            if (!ok) return;
-          }
-          closeComposer();
         }
       });
     }
@@ -2567,6 +2567,10 @@
   }
 
   function handleIframeShortcutKey(event) {
+    if (event.key === 'Escape') {
+      escapePinMode();
+      return;
+    }
     var shortcuts = window.crit && window.crit.shortcuts;
     if (!shortcuts || !shortcuts.actionForEvent ||
         shortcuts.actionForEvent(event, 'live') !== 'toggle_pin_mode') return;
@@ -2763,6 +2767,12 @@
   // ---- keyboard shortcut (p/Esc) gated on focus-state ----
   document.addEventListener('keydown', function (ev) {
     var t = ev.target;
+    if (ev.key === 'Escape' && !ev.isComposing && !ev.defaultPrevented &&
+        t && t.closest && t.closest('.crit-live-composer-host')) {
+      ev.preventDefault();
+      escapePinMode();
+      return;
+    }
     var localFocus = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || (t.isContentEditable));
     if (localFocus) return;
     var sc = window.crit && window.crit.live && window.crit.live.shortcut;
@@ -2775,7 +2785,10 @@
         return shortcuts ? shortcuts.actionForEvent(event, 'live') : '';
       },
       getMode: function () { return state.mode; },
-      setMode: function (m) { setMode(m); },
+      setMode: function (m) {
+        if (ev.key === 'Escape') escapePinMode();
+        else setMode(m);
+      },
       toggleShortcuts: function () {
         var settings = state.settingsOverlay;
         if (!settings) return;

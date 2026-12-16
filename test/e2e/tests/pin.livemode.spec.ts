@@ -100,12 +100,14 @@ test.describe('live-mode composer — M17 confirm-before-discard on Esc', () => 
     page.once('dialog', async (d) => { await d.dismiss(); });
     await ta.press('Escape');
     await expect(page.locator('.crit-live-composer')).toBeVisible();
+    await expect(page.locator('#liveModeToggle button[data-mode="pin"]')).toHaveClass(/active/);
 
     // Accept confirm — composer closes, highlight cleared.
     page.once('dialog', async (d) => { await d.accept(); });
     await ta.press('Escape');
     await expect(page.locator('.crit-live-composer')).toHaveCount(0);
     await expect(getIframe(page).locator('.crit-live-pending-highlight')).toHaveCount(0);
+    await expect(page.locator('#liveModeToggle button[data-mode="navigate"]')).toHaveClass(/active/);
   });
 });
 

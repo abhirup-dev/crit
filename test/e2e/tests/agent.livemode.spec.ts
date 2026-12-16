@@ -481,6 +481,18 @@ test.describe('live-mode agent — Browse double-click pins', () => {
     await expect(page.locator('.crit-live-composer-chip')).toContainText(/Upstream/);
     await expect(page.locator('#liveModeToggle button[data-mode="pin"]')).toHaveClass(/active/);
     await expect.poll(() => agentMode(page)).toBe('pin');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.crit-live-composer')).toHaveCount(0);
+    await expect.poll(() => agentMode(page)).toBe('navigate');
+  });
+
+  test('Escape exits Comment mode with focus in the frame', async ({ page }) => {
+    await waitForAgentReady(page);
+    const target = getIframe(page).locator('#primary-btn');
+    await target.press('p');
+    await expect.poll(() => agentMode(page)).toBe('pin');
+    await target.press('Escape');
+    await expect.poll(() => agentMode(page)).toBe('navigate');
   });
 
   test('double-click on a link pins it instead of following it', async ({ page }) => {
