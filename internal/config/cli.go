@@ -8,7 +8,10 @@ import (
 func RunConfig(args []string) error {
 	for _, arg := range args {
 		if arg == "--generate" || arg == "-g" {
-			fmt.Print(DefaultConfigString())
+			template := defaultConfig()
+			template.ShareURL = ""
+			template.ShareTargets = []ShareTarget{}
+			fmt.Print(template.String())
 			return nil
 		}
 		if arg == "--migrate" {
@@ -23,6 +26,9 @@ func RunConfig(args []string) error {
 	if err != nil {
 		return err
 	}
+	// Integrations consult this output to decide whether to suggest publishing.
+	cfg.ShareURL, cfg.ShareTargets, cfg.ProxyAuth, cfg.ShareConsented = "", nil, false, false
+	cfg.AuthToken, cfg.AuthUserName, cfg.AuthUserEmail, cfg.AuthUserID = "", "", "", ""
 	fmt.Print(cfg.String())
 	return nil
 }

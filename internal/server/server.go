@@ -58,7 +58,9 @@ var AgentScriptFiles = []string{
 
 // Server handles HTTP requests for the crit review UI.
 type Server struct {
-	session atomic.Pointer[Session]
+	// LocalOnly disables hosted review transports in this fork.
+	LocalOnly bool
+	session   atomic.Pointer[Session]
 	// remoteFinishMu guards remoteFinishedIDs: the crit-web responses that
 	// already finished a round here (see finishFromRemote).
 	remoteFinishMu    sync.Mutex
@@ -313,6 +315,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !checkSecFetchSite(r) {
 		http.Error(w, secFetchSiteForbiddenMessage(r), http.StatusForbidden)
 		return
+	}
+	// Check the matched route so encoded paths cannot bypass the local-only policy.
+	if s.LocalOnly {
+		_, route := s.mux.Handler(r)
+		if strings.HasPrefix(route, "/api/share") || strings.HasPrefix(route, "/api/auth/") ||
+			route == "/api/qr" || route == "/api/comments/merge" || route == "/api/responses/merge" {
+			http.NotFound(w, r)
+			return
+		}
 	}
 	s.mux.ServeHTTP(w, r)
 }
@@ -670,6 +681,16 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) { //nolint
 		resp["pr_changed_files"] = prInfo.ChangedFiles
 		resp["pr_author"] = prInfo.AuthorLogin
 		resp["pr_created_at"] = prInfo.CreatedAt
+	}
+	// Hide destinations and saved credentials, including on resumed reviews.
+	// Without a target or hosted URL the upstream UI leaves Share hidden.
+	if s.LocalOnly {
+		for key := range resp {
+			if strings.HasPrefix(key, "share_") || strings.HasPrefix(key, "hosted_") || strings.HasPrefix(key, "auth_") ||
+				key == "delete_token" || key == "proxy_auth" || key == "needs_consent" {
+				delete(resp, key)
+			}
+		}
 	}
 	writeJSON(w, resp)
 }
@@ -2817,7 +2838,7 @@ func buildCommentsListCommand(sess *Session) string {
 // api_version. Bump only for breaking changes (removed/renamed fields or
 // endpoints, changed field meaning, or changed request shape). Additive
 // changes do not require a bump. Clients treat a missing field as version 0.
-const APIVersion = 1
+const APIVersion = 2
 
 // handleShutdown stops the daemon the way SIGTERM does: in-flight responses
 // complete and browsers receive server-shutdown. It is readiness-gated because
@@ -2899,7 +2920,9 @@ func (s *Server) handleReviewCycle(w http.ResponseWriter, r *http.Request) {
 	// there while this client waits.
 	watchCtx, stopWatch := context.WithCancel(r.Context())
 	defer stopWatch()
-	go s.watchRemoteFinish(watchCtx, sess)
+	if !s.LocalOnly {
+		go s.watchRemoteFinish(watchCtx, sess)
+	}
 
 	if !sess.IsAwaitingFirstReview() {
 		// A --range review whose head is HEAD (or a branch) shows the commit

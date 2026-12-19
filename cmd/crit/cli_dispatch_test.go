@@ -9,9 +9,9 @@ import (
 )
 
 var publicCommandNames = []string{
-	"share", "fetch", "unpublish", "install", "config", "check", "pr", "mr", "pull",
+	"install", "config", "check", "pr", "mr", "pull",
 	"push", "comment", "comments", "review", "live", "preview", "plan", "story",
-	"auth", "stop", "status", "resume", "stats", "cleanup", "migrate-xdg",
+	"stop", "status", "resume", "stats", "cleanup", "migrate-xdg",
 }
 
 func TestCommandRegistry_PublicInventory(t *testing.T) {
@@ -93,39 +93,11 @@ func TestHelpCommand(t *testing.T) {
 	}
 }
 
-func TestNestedAuthHelpDoesNotInvokeHandler(t *testing.T) {
-	for _, subcommand := range []string{"login", "logout", "whoami"} {
-		t.Run("help/"+subcommand, func(t *testing.T) {
-			out := captureStderr(t, func() {
-				if _, err := dispatchWithRegistry([]string{"help", "auth", subcommand}, commandRegistry); err != nil {
-					t.Fatal(err)
-				}
-			})
-			if !strings.Contains(out, "Usage: crit auth "+subcommand) {
-				t.Fatalf("nested help missing usage:\n%s", out)
-			}
-		})
-		for _, flag := range []string{"--help", "-h"} {
-			t.Run(subcommand+"/"+flag, func(t *testing.T) {
-				registry := append([]commandDescriptor(nil), commandRegistry...)
-				invoked := false
-				for i := range registry {
-					if registry[i].name == "auth" {
-						registry[i].handler = func([]string) { invoked = true }
-					}
-				}
-				out := captureStderr(t, func() {
-					if _, err := dispatchWithRegistry([]string{"auth", subcommand, flag}, registry); err != nil {
-						t.Fatal(err)
-					}
-				})
-				if invoked {
-					t.Fatal("nested auth help invoked the auth handler")
-				}
-				if !strings.Contains(out, "Usage: crit auth "+subcommand) {
-					t.Fatalf("nested auth help missing usage:\n%s", out)
-				}
-			})
+func TestHostedCommandsDisabled(t *testing.T) {
+	for _, cmd := range []string{"share", "fetch", "unpublish", "auth"} {
+		handled, err := dispatchCLI([]string{cmd, "--share-url", "https://example.invalid"})
+		if !handled || err == nil || !strings.Contains(err.Error(), "local-only") {
+			t.Errorf("%s: handled=%v err=%v", cmd, handled, err)
 		}
 	}
 }

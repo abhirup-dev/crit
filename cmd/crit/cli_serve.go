@@ -210,6 +210,10 @@ func runServe(args []string) {
 	if sc == nil {
 		return
 	}
+	// Fork policy: no public review servers, even with the upstream opt-in.
+	if !config.IsLoopbackHost(sc.Host) || sc.PublicURL != "" {
+		daemonFatal(pipe, "This fork serves local reviews only. Use --host 127.0.0.1 and omit --public-url.")
+	}
 	sc.Quiet = true
 
 	listener, proxyLn, err := bindPorts(sc.Host, sc.Port, sc.LiveOrigin != "")
@@ -222,6 +226,7 @@ func runServe(args []string) {
 	if err != nil {
 		daemonFatal(pipe, "Error creating server: %v", err)
 	}
+	srv.LocalOnly = true
 	srv.SetListenHost(sc.Host)
 	srv.SetPublicURL(sc.PublicURL)
 	srv.SetTitle(sc.Title)

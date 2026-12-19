@@ -42,12 +42,12 @@ test.describe('Page Loading', () => {
     expect(requested.filter(u => u.includes('mermaid.min.js'))).toEqual([]);
   });
 
-  test('config API reports the default share URL and no hosted review yet', async ({ request }) => {
+  test('config API omits hosted review configuration', async ({ request }) => {
     const res = await request.get('/api/config');
     await expect(res).toBeOK();
     const config = await res.json();
-    expect(config.share_url).toBe('https://crit.md');
-    expect(config.hosted_url).toBe('');
-    expect(config.delete_token).toBe('');
+    expect(config.share_url).toBeUndefined();
+    expect(config.hosted_url).toBeUndefined();
+    expect(config.delete_token).toBeUndefined();
   });
 });
