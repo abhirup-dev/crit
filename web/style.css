@@ -4678,6 +4678,20 @@ body.file-tree-anim #fileTreeResizer { transition: flex-basis 0.22s ease; }
   padding: 0 12px;
   margin: 0;
 }
+/* In a narrow sidebar, move actions below the metadata before they overlap. */
+.panel-comment-block .comment-header,
+.panel-comment-block .comment-actions {
+  flex-wrap: wrap;
+}
+.panel-comment-block .comment-actions {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+.panel-comment-block .comment-author-badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .panel-comment-block .comment-header-left {
   min-width: 0;
   flex-wrap: wrap;
