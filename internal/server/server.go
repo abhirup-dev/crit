@@ -197,6 +197,7 @@ func NewServer(session *Session, frontendFS embed.FS, shareURL string, proxyAuth
 	mux.HandleFunc("/crit-settings-panes.js", s.serveEmbeddedJS("crit-settings-panes.js"))
 
 	// Session-dependent endpoints (guarded by withReady middleware)
+	mux.HandleFunc("/api/open-neovide", s.withReady(s.handleOpenNeovide))
 	mux.HandleFunc("/api/review-cycle", s.withReady(s.handleReviewCycle))
 	mux.HandleFunc("/api/config", s.withReady(s.handleConfig))
 	mux.HandleFunc("/api/code-fonts", s.withReady(s.handleCodeFonts))

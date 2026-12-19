@@ -478,6 +478,7 @@
     // covers whatever the frame navigates to (a same-origin URL without the
     // header, such as /files/), which the header alone cannot.
     if (state.isPreview && els && els.iframe) {
+      window.addEventListener('message', onNeovideLink);
       els.iframe.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-popups');
     }
     state.promptChecks = shared.setupPromptChecks({}, function (cfg) {
@@ -2576,6 +2577,40 @@
   }
   function handleFocusState(b) {
     state.focusInInput = !!b;
+  }
+
+  // A preview can forge agent messages. Only the outer page can authorize
+  // opening a file, and the confirmation must show the actual destination.
+  function onNeovideLink(ev) {
+    if (ev.origin !== 'null' || ev.source !== els.iframe.contentWindow ||
+        state.mode !== 'navigate' || !ev.data || ev.data.type !== 'open-neovide') return;
+    var url = ev.data.url;
+    if (typeof url !== 'string' || url.length > 8192 || !/^nvim:\/\/[1-9]\d*\//.test(url)) return;
+    if (document.getElementById('neovideDialog')) return;
+    var dialog = document.createElement('dialog');
+    dialog.id = 'neovideDialog';
+    dialog.setAttribute('aria-labelledby', 'neovideTitle');
+    dialog.innerHTML = '<strong id="neovideTitle">Open in Neovide?</strong>' +
+      '<p dir="ltr"></p><form method="dialog"><button class="btn" autofocus>Cancel</button>' +
+      '<button class="btn btn-primary" value="open">Open in Neovide</button></form>';
+    dialog.querySelector('p').textContent = url;
+    dialog.addEventListener('close', function () {
+      dialog.remove();
+      if (dialog.returnValue === 'open') openNeovide(url);
+    });
+    document.body.appendChild(dialog);
+    dialog.showModal();
+  }
+
+  async function openNeovide(url) {
+    try {
+      var res = await fetch('/api/open-neovide', {
+        method: 'POST', headers: { 'X-Crit-Open': 'neovide' }, body: url,
+      });
+      if (!res.ok) showToast('Could not open Neovide: ' + res.status);
+    } catch (_) {
+      showToast('Could not reach Crit to open Neovide');
+    }
   }
 
   function handleIframeShortcutKey(event) {

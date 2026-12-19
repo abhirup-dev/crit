@@ -1025,3 +1025,15 @@ body.hide-resolved .crit-live-comment-row-wrap:has(.resolved-card) {
   .crit-mode-live #settingsToggle { display: none !important; }
   .crit-mode-live #liveModeToggle .toggle-btn { padding: 0 10px !important; }
 }
+
+#neovideDialog {
+  width: min(32rem, 85vw);
+  padding: 20px;
+  color: var(--crit-fg-primary);
+  background: var(--crit-editor-bg-elevated);
+  border: 1px solid var(--crit-border-strong);
+  border-radius: var(--crit-r-lg);
+}
+#neovideDialog::backdrop { background: rgb(0 0 0 / 40%); }
+#neovideDialog p { overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
+#neovideDialog form { display: flex; justify-content: flex-end; gap: 8px; }

@@ -129,7 +129,7 @@ func (s *Server) servePreviewHTML(w http.ResponseWriter, filePath string) {
 		http.Error(w, "failed to read preview file", http.StatusInternalServerError)
 		return
 	}
-	writePreviewPage(w, body)
+	s.writePreviewPage(w, body)
 }
 
 // servePreviewExcalidraw serves an Excalidraw scene as a canvas page: the
@@ -156,7 +156,7 @@ func (s *Server) servePreviewExcalidraw(w http.ResponseWriter, r *http.Request, 
 		"{{THEME}}", reviewThemeFromCookie(r),
 		"{{SCENE}}", string(sceneJSON),
 	).Replace(string(page))
-	writePreviewPage(w, []byte(body))
+	s.writePreviewPage(w, []byte(body))
 }
 
 // reviewThemeFromCookie returns "light" or "dark" when the reviewer picked
@@ -184,11 +184,14 @@ func reviewThemeFromCookie(r *http.Request) string {
 }
 
 // writePreviewPage writes a preview page with the agent scripts injected.
-func writePreviewPage(w http.ResponseWriter, body []byte) {
+func (s *Server) writePreviewPage(w http.ResponseWriter, body []byte) {
 	var sb strings.Builder
 	for _, f := range AgentScriptFiles {
 		sb.WriteString(`<script src="/`)
 		sb.WriteString(f)
+		if f == "crit-agent.js" && s.localNeovide() {
+			sb.WriteString(`" data-neovide="true`)
+		}
 		sb.WriteString(`"></script>`)
 	}
 	agentScripts := sb.String()

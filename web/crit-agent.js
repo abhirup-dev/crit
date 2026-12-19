@@ -686,8 +686,22 @@
     }
   }
 
+  var nativeNeovide = document.currentScript && document.currentScript.hasAttribute('data-neovide');
+
   function onBrowseClick(ev) {
-    if (replayingClick || !browseActive()) return;
+    if (!browseActive()) return;
+    // Keep the first click on the usual double-click timer. Intercept its
+    // replay (or keyboard activation) before the page can navigate the frame.
+    if (nativeNeovide && (replayingClick || (ev.isTrusted && ev.detail === 0))) {
+      var link = ev.target.closest && ev.target.closest('a[href]');
+      if (link && link.protocol === 'nvim:') {
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+        postToParent({ type: 'open-neovide', url: link.href });
+        return;
+      }
+    }
+    if (replayingClick) return;
     var deep = deepestElementFromEvent(ev) || ev.target;
     if (browsePin.isRepeatClick(ev, deep)) {
       // The second click of a double-click: the dblclick that follows pins.

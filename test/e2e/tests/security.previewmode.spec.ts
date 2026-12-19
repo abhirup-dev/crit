@@ -99,3 +99,40 @@ test.describe('security — preview content is sandboxed', () => {
     expect(await pinCount(request)).toBe(0);
   });
 });
+
+test.describe('Neovide preview links', () => {
+  test.beforeEach(async ({ request }) => {
+    await clearAllLivePins(request);
+  });
+
+  test('only a confirmed click in the outer page requests a native open', async ({ page }) => {
+    test.skip(process.platform !== 'darwin', 'macOS only');
+    const url = 'nvim://51257/Users/me/resRecentEvents.go:23';
+    const requests: string[] = [];
+    await page.route('**/api/open-neovide', async route => {
+      requests.push(route.request().postData() || '');
+      await route.fulfill({ status: 204 });
+    });
+    await openPreview(page);
+    const body = getIframe(page).locator('body');
+    await body.evaluate((el, href) => {
+      const a = document.createElement('a');
+      a.href = href;
+      a.textContent = 'Source';
+      a.style.cssText = 'position:fixed;top:50px;left:50px;z-index:2147483647';
+      el.appendChild(a);
+    }, url);
+    const link = body.locator('a[href^="nvim:"]');
+    const dialog = page.getByRole('dialog', { name: 'Open in Neovide?' });
+    await link.click();
+    await expect(dialog).toContainText(url);
+    await dialog.getByText('Cancel').click();
+    await expect(dialog).toHaveCount(0);
+    await link.click();
+    await expect(dialog).toBeVisible();
+    expect(requests).toEqual([]);
+    await dialog.getByRole('button', { name: 'Open in Neovide' }).click();
+    await expect.poll(() => requests).toEqual([url]);
+    await expect(link).toBeVisible();
+  });
+});
