@@ -59,7 +59,7 @@ func RunReview(args []string) error {
 				go browser.OpenBrowserWithCommand(entry.BaseURL(), sc.OpenCmd)
 			}
 		} else {
-			entry, err = reconnectDeadSession(key, staleEntry, sc.NoOpen, sc.Quiet)
+			entry, err = reconnectDeadSession(key, staleEntry, sc.NoOpen, sc.Quiet, sc.Title)
 			if err != nil {
 				return err
 			}
@@ -67,7 +67,8 @@ func RunReview(args []string) error {
 		}
 	} else {
 		branch := ""
-		if v := vcs.DetectVCS(sc.VCSOverride); v != nil {
+		v := vcs.DetectVCS(sc.VCSOverride)
+		if v != nil {
 			branch = v.CurrentBranch()
 		}
 		key = daemon.SessionKey(cwd, branch, FocusKeyArgs(sc))
@@ -100,6 +101,9 @@ func RunReview(args []string) error {
 				}
 				if !sc.NoIntegrationCheck {
 					HintMissingIntegrations()
+					if v != nil && v.Name() == "git" && len(sc.Files) == 0 && sc.PlanDir == "" {
+						HintSlowGitStatus()
+					}
 				}
 			}
 			weStartedDaemon = true
@@ -111,7 +115,7 @@ func RunReview(args []string) error {
 	}
 
 	approved := runReviewClientForReview(entry, key, sc.Quiet)
-	stopDaemonOnApproval(approved, entry, key, config.LoadConfig(cwd).CleanupOnApproveEnabled())
+	stopDaemonOnApproval(approved, entry, key, config.LoadProjectConfig(cwd).CleanupOnApproveEnabled())
 	return nil
 }
 

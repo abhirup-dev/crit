@@ -431,13 +431,16 @@
     }
     state.isPreview = state.session.review_type === 'preview';
 
+    var titleLabel;
     if (state.isPreview) {
-      var firstFile = (state.session.files && state.session.files.length)
+      titleLabel = (state.session.files && state.session.files.length)
         ? state.session.files[0].path : 'preview';
-      setDocumentTitle('Crit — ' + firstFile);
     } else {
-      setDocumentTitle('Crit — ' + (state.session.origin || 'live'));
+      titleLabel = state.session.origin || 'live';
     }
+    setDocumentTitle(window.crit.formatReviewTitle
+      ? window.crit.formatReviewTitle({ title: state.session.title, repoName: state.session.repo_name, label: titleLabel })
+      : 'Crit — ' + titleLabel);
 
     // Extract initial route from the origin URL path (e.g.
     // "http://localhost:3333/live.html" → "/live.html") so the iframe
@@ -1250,7 +1253,8 @@
 
   // Finish Review (parity with code-review's finish flow)
   //
-  // - finishBtn text reflects unresolved count (Approve when 0, else Finish Review)
+  // - finishBtn shows the open-comment count; the default verdict is Approve
+  //   when 0, else Comment
   // - "no changes this round" warns when all unresolved comments were carried
   //   forward and the user hasn't acted this round
   // - waitingOverlay + clipboard + back-to-editing reuse the existing modal
@@ -1264,9 +1268,7 @@
     for (var i = 0; i < all.length; i++) {
       if (all[i] && !all[i].resolved) unresolved++;
     }
-    btn.textContent = unresolved === 0 ? 'Approve' : 'Finish Review';
-    btn.disabled = false;
-    btn.classList.add('btn-primary');
+    window.crit.response.setFinishButton(btn, { pending: unresolved });
     shared.lockFinishBtnIfStopped(btn);
   }
   registerPanelRefresh(updateFinishBtn);
@@ -1281,19 +1283,13 @@
       // round arriving) must kill any auto-close countdown — otherwise it
       // keeps ticking behind the dismissed overlay and closes the tab.
       shared.clearAutoCloseTimers();
-      if (btn) {
-        btn.disabled = false;
-        btn.classList.add('btn-primary');
-      }
       if (overlay) overlay.classList.remove('active');
       var edits = document.getElementById('waitingEdits');
       if (edits) edits.textContent = '';
       updateFinishBtn();
     } else if (s === 'waiting') {
       if (btn) {
-        btn.textContent = 'Waiting...';
-        btn.disabled = true;
-        btn.classList.remove('btn-primary');
+        window.crit.response.setFinishButton(btn, { waiting: true });
         shared.lockFinishBtnIfStopped(btn);
       }
       var edits2 = document.getElementById('waitingEdits');
@@ -1313,17 +1309,20 @@
     }
   }
 
-  async function doFinishReview() {
+  // response is the Finish dialog's {state, body}; the one-click button
+  // omits it and the server infers the state.
+  async function doFinishReview(response) {
     // Delegates DOM/clipboard/animation logic to crit.shared.runFinishReview;
     // this wrapper supplies the live-mode dedup flag and uiState wiring.
     return await shared.runFinishReview({
       dedup: finishInFlight,
+      response: response,
       checkConsent: function () { return state.promptChecks.confirmTrust(); },
       onApproved: function () { setUIState('waiting'); },
       onWaiting: function () { setUIState('waiting'); },
       onError: function (err) {
         console.error('[live-mode] finish review failed:', err);
-        showToast('Failed to finish review');
+        if (!err || !err.shownInDialog) showToast('Failed to finish review');
       },
     });
   }
@@ -1374,6 +1373,20 @@
       doFinishReview();
     });
 
+    if (window.crit.response) {
+      window.crit.response.init({
+        getUnresolvedCount: function () {
+          var n = 0;
+          (state.comments || []).forEach(function (c) { if (c && !c.resolved) n++; });
+          return n;
+        },
+        onSubmit: function (response) {
+          if (state.uiState !== 'reviewing') return;
+          doFinishReview(response);
+        },
+      });
+    }
+
     var back = document.getElementById('backToEditing');
     if (back) back.addEventListener('click', function () { setUIState('reviewing'); });
 
@@ -1390,7 +1403,7 @@
         var p = document.getElementById('waitingPrompt');
         var text = p ? p.textContent : '';
         try {
-          await navigator.clipboard.writeText(text);
+          await shared.copyText(text);
           var label = clip.querySelector('.copy-label');
           if (label) label.textContent = 'Copied';
           clip.classList.add('copied');
@@ -2131,7 +2144,6 @@
   }
   state.pendingPinId = parsePinFragment();
   state.pendingFlashOnLoad = false;
-  state.pendingCardHighlightClear = false;
   state.resolutionCache = state.resolutionCache || {};
   state.currentRound = state.currentRound || 1;
   state.openPin = state.openPin || null;
@@ -2932,29 +2944,17 @@
   // /api/session at install time; SSE live-round-start handles bumps.
 
   // ---- deep-link activation ----
-  var cardHighlightTimer = null;
   function performFlashAndScroll(pin) {
     if (!pin || !pin.id) return;
-    var clearCardHighlight = state.pendingCardHighlightClear;
-    state.pendingCardHighlightClear = false;
-    if (cardHighlightTimer) {
-      clearTimeout(cardHighlightTimer);
-      cardHighlightTimer = null;
-      try { postToAgent({ type: 'clear-highlight' }); } catch (_) { /* noop */ }
-    }
     var threadScrollAPI = window.crit && window.crit.live && window.crit.live.threadScroll;
     if (threadScrollAPI && threadScrollAPI.scrollThreadToPin) {
       try { threadScrollAPI.scrollThreadToPin(document, pin.id); } catch (_) { /* noop */ }
     }
     var anchor = pin.dom_anchor || pin.domAnchor;
     if (anchor && anchor.css_selector) {
+      // The agent keeps this highlight until the reviewer clicks in the
+      // page, presses Esc, or opens another comment.
       try { postToAgent({ type: 'keep-highlight', selector: anchor.css_selector, scroll: true }); } catch (_) { /* noop */ }
-      if (clearCardHighlight) {
-        cardHighlightTimer = setTimeout(function () {
-          try { postToAgent({ type: 'clear-highlight' }); } catch (_) { /* noop */ }
-          cardHighlightTimer = null;
-        }, 1000);
-      }
     }
     try { postToAgent({ type: 'flash-marker', pin_id: pin.id }); } catch (_) { /* noop */ }
     state.openPin = pin;
@@ -2975,7 +2975,6 @@
       announceLive('Pin ' + pinId + ' not found.');
       state.pendingPinId = null;
       state.pendingFlashOnLoad = false;
-      state.pendingCardHighlightClear = false;
       return;
     }
     var targetPath = pinPath(pin);
@@ -3009,7 +3008,6 @@
     phoneOpenThread(pin.id);
     state.pendingPinId = pin.id;
     state.pendingFlashOnLoad = false;
-    state.pendingCardHighlightClear = true;
     activatePendingPinId();
   }
   state.openPinAndFocus = openPinAndFocus;
@@ -3040,6 +3038,22 @@
     }
   }
   state.openPin_ = state.openPin_ || openPin;
+
+  // ============================================================
+  // Esc in the chrome ends a navigation highlight (a comment card or
+  // deep-link). Inputs and the composer keep their own Esc handling.
+  // ============================================================
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key !== 'Escape' || ev.defaultPrevented) return;
+    var t = ev.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    var composer = document.querySelector('.crit-live-composer-host');
+    if (composer && composer.dataset.active) return;
+    // This Esc closes Settings or leaves Pin mode; that is all it does.
+    if (state.mode === 'pin') return;
+    if (state.settingsOverlay && state.settingsOverlay.isOpen && state.settingsOverlay.isOpen()) return;
+    try { postToAgent({ type: 'clear-highlight' }); } catch (_) { /* noop */ }
+  });
 
   // ============================================================
   // Esc cancels re-anchor (chrome side).

@@ -122,6 +122,42 @@ func (w *notifyingResponseRecorder) waitForWrite(t *testing.T, want string) {
 	}
 }
 
+func TestGetSession_Title(t *testing.T) {
+	tests := []struct {
+		name  string
+		title string
+	}{
+		{"unset", ""},
+		{"set", "agent 3"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, _ := newTestServer(t)
+			s.SetTitle(tt.title)
+			req := httptest.NewRequest("GET", "/api/session", nil)
+			w := httptest.NewRecorder()
+			s.ServeHTTP(w, req)
+			if w.Code != 200 {
+				t.Fatalf("status = %d", w.Code)
+			}
+			var resp map[string]any
+			if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			got, present := resp["title"]
+			if tt.title == "" {
+				if present {
+					t.Errorf("title = %v, want omitted", got)
+				}
+				return
+			}
+			if got != tt.title {
+				t.Errorf("title = %v, want %q", got, tt.title)
+			}
+		})
+	}
+}
+
 func TestGetSession(t *testing.T) {
 	s, _ := newTestServer(t)
 	req := httptest.NewRequest("GET", "/api/session", nil)
@@ -499,6 +535,50 @@ func TestPostFileComment(t *testing.T) {
 	}
 	if len(session.GetComments("test.md")) != 1 {
 		t.Error("comment not persisted")
+	}
+}
+
+func TestPostFileComment_RejectsStaleFileHash(t *testing.T) {
+	s, sess := newTestServer(t)
+	getFileHash := func() string {
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/file?path=test.md", nil))
+		var file struct {
+			Hash string `json:"file_hash"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &file); err != nil || file.Hash == "" {
+			t.Fatalf("GET file: status %d, body %s, error %v", w.Code, w.Body.String(), err)
+		}
+		return file.Hash
+	}
+	postComment := func(line int, hash string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"start_line":%d,"end_line":%d,"body":"Fix this","file_hash":%q}`, line, line, hash)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/file/comments?path=test.md", strings.NewReader(body)))
+		return w
+	}
+
+	oldHash := getFileHash()
+	if err := os.WriteFile(filepath.Join(sess.RepoRoot, "test.md"), []byte("preface\nline1\nline2\nline3\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	sess.RefreshFileContent()
+
+	w := postComment(2, oldHash)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("stale POST: status %d, want 409, body %s", w.Code, w.Body.String())
+	}
+	if comments := sess.GetComments("test.md"); len(comments) != 0 {
+		t.Fatalf("stale POST persisted comments: %+v", comments)
+	}
+
+	w = postComment(3, getFileHash())
+	if w.Code != http.StatusCreated {
+		t.Fatalf("fresh POST: status %d, want 201, body %s", w.Code, w.Body.String())
+	}
+	comments := sess.GetComments("test.md")
+	if len(comments) != 1 || comments[0].Anchor != "line2" || comments[0].StartLine != 3 {
+		t.Fatalf("fresh POST persisted wrong anchor: %+v", comments)
 	}
 }
 
@@ -4181,6 +4261,57 @@ func TestHandleHealth_WithBrowserClients(t *testing.T) {
 	if resp["api_version"] != float64(APIVersion) {
 		t.Errorf("api_version = %v, want %d", resp["api_version"], APIVersion)
 	}
+}
+
+// healthReviewClients reads review_clients from /api/health.
+func healthReviewClients(t *testing.T, s *Server) float64 {
+	t.Helper()
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, httptest.NewRequest("GET", "/api/health", nil))
+	var resp map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decoding health: %v", err)
+	}
+	n, ok := resp["review_clients"].(float64)
+	if !ok {
+		t.Fatalf("review_clients = %v, want a number", resp["review_clients"])
+	}
+	return n
+}
+
+// waitHealthReviewClients polls /api/health until review_clients is want.
+func waitHealthReviewClients(t *testing.T, s *Server, want float64) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for healthReviewClients(t, s) != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("review_clients = %v, want %v", healthReviewClients(t, s), want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestHandleHealth_ReviewClients(t *testing.T) {
+	s, session := newTestServer(t)
+	session.SetAwaitingFirstReview(true)
+	if n := healthReviewClients(t, s); n != 0 {
+		t.Fatalf("review_clients before any client = %v, want 0", n)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/review-cycle", nil))
+	}()
+	waitHealthReviewClients(t, s, 1)
+
+	s.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/finish", nil))
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("review-cycle did not return in time")
+	}
+	waitHealthReviewClients(t, s, 0)
 }
 
 func TestHandleHealth_MethodNotAllowed(t *testing.T) {

@@ -96,9 +96,10 @@
         html += '<table class="shortcuts-table">';
         keyed.forEach(function (t) {
           var label = templates.templateLabel(t);
+          var action = 'Comment "' + label + '"';
           html += '<tr><td><button type="button" class="shortcut-binding" data-template-index="' + t.index
-            + '" data-shortcut-action="' + escapeHTML('Comment "' + label + '"')
-            + '" aria-pressed="false" aria-label="Change the shortcut of the template ' + escapeHTML(label) + '">' + bindingHTML(t.shortcut) + '</button></td>'
+            + '" data-shortcut-action="' + escapeHTML(action)
+            + '" aria-pressed="false" aria-label="Change shortcut for ' + escapeHTML(action) + '">' + bindingHTML(t.shortcut) + '</button></td>'
             + '<td>' + (t.emoji ? '<span class="shortcut-template-emoji" aria-hidden="true">' + escapeHTML(t.emoji) + '</span>' : '')
             + 'Comment the selection: ' + escapeHTML(label) + '</td></tr>';
         });
@@ -319,6 +320,17 @@
     }
   }
 
+  // Mark the pill button whose `attr` value equals `value` as active (class +
+  // aria-pressed) and move the group's sliding indicator to it.
+  function setPillActive(pane, attr, indicatorId, values, value) {
+    pane.querySelectorAll('[' + attr + ']').forEach(function (b) {
+      var on = b.getAttribute(attr) === value;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    updatePillIndicator(pane, indicatorId, values, value);
+  }
+
   var THEME_ICONS = {
     system: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><path fill-rule="evenodd" d="M2 4.25A2.25 2.25 0 0 1 4.25 2h7.5A2.25 2.25 0 0 1 14 4.25v5.5A2.25 2.25 0 0 1 11.75 12h-1.312c.1.128.21.248.328.36a.75.75 0 0 1 .234.545v.345a.75.75 0 0 1-.75.75h-4.5a.75.75 0 0 1-.75-.75v-.345a.75.75 0 0 1 .234-.545c.118-.111.228-.232.328-.36H4.25A2.25 2.25 0 0 1 2 9.75v-5.5Zm2.25-.75a.75.75 0 0 0-.75.75v4.5c0 .414.336.75.75.75h7.5a.75.75 0 0 0 .75-.75v-4.5a.75.75 0 0 0-.75-.75h-7.5Z" clip-rule="evenodd"/></svg>',
     light: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 1ZM10.5 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM12.95 4.11a.75.75 0 1 0-1.06-1.06l-1.062 1.06a.75.75 0 0 0 1.061 1.062l1.06-1.061ZM15 8a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 15 8ZM11.89 12.95a.75.75 0 0 0 1.06-1.06l-1.06-1.062a.75.75 0 0 0-1.062 1.061l1.061 1.06ZM8 12a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 12ZM5.172 11.89a.75.75 0 0 0-1.061-1.062L3.05 11.89a.75.75 0 1 0 1.06 1.06l1.06-1.06ZM4 8a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 4 8ZM4.11 5.172A.75.75 0 0 0 5.173 4.11L4.11 3.05a.75.75 0 1 0-1.06 1.06l1.06 1.06Z"/></svg>',
@@ -398,7 +410,7 @@
     pane.querySelectorAll('.config-card-copy').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var text = btn.dataset.copy;
-        navigator.clipboard.writeText(text).then(function () {
+        window.crit.shared.copyText(text).then(function () {
           var iconOnly = btn.classList.contains('updates-command-copy');
           btn.innerHTML = iconOnly ? commandCopyCheckIcon() : '✓ Copied';
           btn.setAttribute('aria-label', 'Copied');
@@ -409,7 +421,7 @@
             btn.setAttribute('aria-label', iconOnly ? 'Copy command' : 'Copy');
             btn.classList.remove('copied');
           }, 1500);
-        });
+        }).catch(function () { /* nothing copied: keep the Copy label */ });
       });
     });
   }
@@ -549,11 +561,11 @@
     var copyAllBtn = pane.querySelector('[data-copy-all]');
     if (copyAllBtn) {
       copyAllBtn.addEventListener('click', function () {
-        navigator.clipboard.writeText(copyAll.join('\n')).then(function () {
+        window.crit.shared.copyText(copyAll.join('\n')).then(function () {
           copyAllBtn.innerHTML = commandCopyCheckIcon() + '<span>Copied</span>';
           if (hooks.announceCopy) hooks.announceCopy();
           setTimeout(function () { copyAllBtn.innerHTML = commandCopyIcon() + '<span>Copy all commands</span>'; }, 1500);
-        });
+        }).catch(function () { /* nothing copied: keep the Copy label */ });
       });
     }
   }
@@ -703,7 +715,7 @@
       ['compact', 'default', 'wide'].forEach(function (w) {
         var active = w === currentWidth ? ' active' : '';
         html += '<button type="button" class="settings-pill-btn' + active +
-          '" data-settings-width="' + w + '">' + w.charAt(0).toUpperCase() + w.slice(1) + '</button>';
+          '" data-settings-width="' + w + '" aria-pressed="' + (w === currentWidth) + '">' + w.charAt(0).toUpperCase() + w.slice(1) + '</button>';
       });
       html += '</div></div>';
     }
@@ -713,10 +725,7 @@
       var hideResolved = !!hooks.getHideResolved();
       html += '<div class="settings-display-row">';
       html += '<span class="settings-display-label">Hide resolved comments</span>';
-      html += '<label class="comments-panel-switch">';
-      html += '<input type="checkbox" id="hideResolvedToggle" aria-label="Hide resolved comments"' + (hideResolved ? ' checked' : '') + '>';
-      html += '<span class="comments-panel-switch-track"><span class="comments-panel-switch-thumb"></span></span>';
-      html += '</label>';
+      html += switchHTML('hideResolvedToggle', 'Hide resolved comments', hideResolved);
       html += '</div>';
     }
 
@@ -725,10 +734,7 @@
       var useCustomCSS = getSetting('customCSS', true) !== false;
       html += '<div class="settings-display-row">';
       html += '<span class="settings-display-label">Use custom CSS</span>';
-      html += '<label class="comments-panel-switch">';
-      html += '<input type="checkbox" id="customCSSToggle" aria-label="Use custom CSS"' + (useCustomCSS ? ' checked' : '') + '>';
-      html += '<span class="comments-panel-switch-track"><span class="comments-panel-switch-thumb"></span></span>';
-      html += '</label>';
+      html += switchHTML('customCSSToggle', 'Use custom CSS', useCustomCSS);
       html += '</div>';
     }
 
@@ -737,10 +743,7 @@
       var ignoreWhitespace = !!hooks.getIgnoreWhitespace();
       html += '<div class="settings-display-row">';
       html += '<span class="settings-display-label">Ignore whitespace</span>';
-      html += '<label class="comments-panel-switch">';
-      html += '<input type="checkbox" id="ignoreWhitespaceToggle" aria-label="Ignore whitespace changes in diffs"' + (ignoreWhitespace ? ' checked' : '') + '>';
-      html += '<span class="comments-panel-switch-track"><span class="comments-panel-switch-thumb"></span></span>';
-      html += '</label>';
+      html += switchHTML('ignoreWhitespaceToggle', 'Ignore whitespace changes in diffs', ignoreWhitespace);
       html += '</div>';
     }
 
@@ -788,7 +791,7 @@
       html += '<div class="settings-pill-indicator" id="toolbarStyleIndicator"></div>';
       hooks.selectionToolbar.BUTTON_STYLES.forEach(function (o) {
         html += '<button type="button" class="settings-pill-btn' + (o.id === toolbarStyle ? ' active' : '')
-          + '" data-toolbar-style="' + o.id + '">' + esc(o.name) + '</button>';
+          + '" data-toolbar-style="' + o.id + '" aria-pressed="' + (o.id === toolbarStyle) + '">' + esc(o.name) + '</button>';
       });
       html += '</div></div>';
       html += '<div class="settings-display-row">';
@@ -921,12 +924,7 @@
         var t = btn.dataset.settingsTheme;
         if (hooks.applyTheme) hooks.applyTheme(t);
         else { setSetting('theme', t); var s = window.crit && window.crit.shared; if (s && s.applyThemeFromCookie) s.applyThemeFromCookie(); }
-        pane.querySelectorAll('[data-settings-theme]').forEach(function (b) {
-          var on = b.dataset.settingsTheme === t;
-          b.classList.toggle('active', on);
-          b.setAttribute('aria-pressed', String(on));
-        });
-        updatePillIndicator(pane, 'settingsThemeIndicator', ['system', 'light', 'dark'], t);
+        setPillActive(pane, 'data-settings-theme', 'settingsThemeIndicator', ['system', 'light', 'dark'], t);
       });
     });
     updatePillIndicator(pane, 'settingsThemeIndicator', ['system', 'light', 'dark'], currentTheme);
@@ -982,10 +980,7 @@
         btn.addEventListener('click', function () {
           var w = btn.dataset.settingsWidth;
           if (hooks.applyWidth) hooks.applyWidth(w);
-          pane.querySelectorAll('[data-settings-width]').forEach(function (b) {
-            b.classList.toggle('active', b.dataset.settingsWidth === w);
-          });
-          updatePillIndicator(pane, 'settingsWidthIndicator', ['compact', 'default', 'wide'], w);
+          setPillActive(pane, 'data-settings-width', 'settingsWidthIndicator', ['compact', 'default', 'wide'], w);
         });
       });
       updatePillIndicator(pane, 'settingsWidthIndicator', ['compact', 'default', 'wide'], currentWidth);
@@ -1059,10 +1054,7 @@
         btn.addEventListener('click', function () {
           var style = btn.dataset.toolbarStyle;
           setSetting('selectionToolbarButtonStyle', style);
-          pane.querySelectorAll('[data-toolbar-style]').forEach(function (b) {
-            b.classList.toggle('active', b.dataset.toolbarStyle === style);
-          });
-          updatePillIndicator(pane, 'toolbarStyleIndicator', styleIds, style);
+          setPillActive(pane, 'data-toolbar-style', 'toolbarStyleIndicator', styleIds, style);
         });
       });
       updatePillIndicator(pane, 'toolbarStyleIndicator', styleIds, getSetting('selectionToolbarButtonStyle', 'both'));

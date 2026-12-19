@@ -187,7 +187,7 @@ var serveAbsPath = filepath.Abs
 func resolveServeReviewPath(outputDir, planDir, sessionKey string) (string, error) {
 	switch {
 	case outputDir != "":
-		// --output / config output is a crit data root (like ~/.crit).
+		// --output / config output is a crit data root (like the state folder).
 		return reviewpath.Identity(outputDir, sessionKey)
 	case planDir != "":
 		abs, err := serveAbsPath(planDir)
@@ -224,6 +224,7 @@ func runServe(args []string) {
 	}
 	srv.SetListenHost(sc.Host)
 	srv.SetPublicURL(sc.PublicURL)
+	srv.SetTitle(sc.Title)
 	exposesProxy := sc.LiveOrigin != "" && config.NeedsUnauthenticatedNetworkAck(sc.Host, sc.PublicURL)
 	if err := checkServeLiveCookies(sc); err != nil {
 		daemonFatal(pipe, "Error: %v", err)

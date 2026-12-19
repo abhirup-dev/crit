@@ -33,8 +33,37 @@
 //     icons: { clipboard, check }  // SVG strings
 //
 // Controller: { reveal(), setButtonState(state), openModal(), closeModal() }
+// Also exports pullResponsesViaRelay (the proxy_auth Pull / Re-share step
+// that brings crit-web responses in).
 (function () {
   'use strict';
+
+  // pullResponsesViaRelay pulls the review's responses through the popup
+  // relay and merges them into the local review (POST /api/responses/merge).
+  // Run it after the comments merge so a response's comments map to local
+  // ids. An older crit-web has no responses endpoint: the relay rejects and
+  // the pull carries on without responses. fetchFn is window.fetch (a
+  // parameter for tests).
+  async function pullResponsesViaRelay(popupSession, token, fetchFn) {
+    var responses;
+    try {
+      responses = await popupSession.run('fetchResponses', { token: token });
+    } catch (_) {
+      return 0;
+    }
+    if (!Array.isArray(responses) || responses.length === 0) return 0;
+    var resp = await fetchFn('/api/responses/merge', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ responses: responses }),
+    });
+    if (!resp.ok) {
+      var errBody = await resp.json().catch(function () { return {}; });
+      throw new Error(errBody.error || 'response merge failed: ' + resp.status);
+    }
+    var data = await resp.json().catch(function () { return {}; });
+    return data.merged || 0;
+  }
 
   function create(options) {
     options = options || {};
@@ -866,29 +895,32 @@
 
       // Copy URL
       overlay.querySelector('#modalCopyBtn').addEventListener('click', function() {
-        navigator.clipboard.writeText(hostedURL).catch(function() { /* best-effort */ });
-        this.innerHTML = ICON_CHECK_SMALL;
-        this.setAttribute('aria-label', 'Copied');
-        announceCopy();
         const btn = this;
-        setTimeout(function() {
-          btn.innerHTML = ICON_CLIPBOARD;
-          btn.setAttribute('aria-label', 'Copy link');
-        }, 2000);
+        window.crit.shared.copyText(hostedURL).then(function() {
+          btn.innerHTML = ICON_CHECK_SMALL;
+          btn.setAttribute('aria-label', 'Copied');
+          announceCopy();
+          setTimeout(function() {
+            btn.innerHTML = ICON_CLIPBOARD;
+            btn.setAttribute('aria-label', 'Copy link');
+          }, 2000);
+        }).catch(function() { /* best-effort */ });
       });
 
       // Copy command (anonymous only)
       const copyCmdBtn = overlay.querySelector('#modalCopyCmd');
       if (copyCmdBtn) {
         copyCmdBtn.addEventListener('click', function() {
-          navigator.clipboard.writeText('crit auth login').catch(function() { /* best-effort */ });
-          this.innerHTML = ICON_CHECK_SMALL;
-          this.setAttribute('aria-label', 'Copied');
           const btn = this;
-          setTimeout(function() {
-            btn.innerHTML = ICON_CLIPBOARD;
-            btn.setAttribute('aria-label', 'Copy command');
-          }, 2000);
+          window.crit.shared.copyText('crit auth login').then(function() {
+            btn.innerHTML = ICON_CHECK_SMALL;
+            btn.setAttribute('aria-label', 'Copied');
+            announceCopy();
+            setTimeout(function() {
+              btn.innerHTML = ICON_CLIPBOARD;
+              btn.setAttribute('aria-label', 'Copy command');
+            }, 2000);
+          }).catch(function() { /* best-effort */ });
         });
       }
 
@@ -944,6 +976,7 @@
             const errBody = await mergeResp.json().catch(function() { return {}; });
             throw new Error(errBody.error || 'merge failed: ' + mergeResp.status);
           }
+          await pullResponsesViaRelay(popupSession, hostedToken, fetch);
         } else {
           const resp = await fetch('/api/share/pull', { method: 'POST' });
           if (!resp.ok) {
@@ -1009,6 +1042,7 @@
             const errBody = await mergeResp.json().catch(function() { return {}; });
             throw new Error(errBody.error || 'merge failed: ' + mergeResp.status);
           }
+          await pullResponsesViaRelay(popupSession, hostedToken, fetch);
 
           // 3. Build upsert payload from the merged local state.
           const payloadResp = await fetch('/api/share/upsert-payload');
@@ -1293,7 +1327,7 @@
     };
   }
 
-  var api = { create: create };
+  var api = { create: create, pullResponsesViaRelay: pullResponsesViaRelay };
   if (typeof window !== 'undefined') {
     window.crit = window.crit || {};
     window.crit.share = api;

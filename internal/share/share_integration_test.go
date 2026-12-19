@@ -329,8 +329,9 @@ func TestShareSyncIntegration(t *testing.T) {
 	if exportBody["share_url"] == nil {
 		t.Error("export missing share_url")
 	}
-	if exportBody["delete_token"] == nil {
-		t.Error("export missing delete_token")
+	// delete_token is the review's write credential; readers must not get it.
+	if _, leaked := exportBody["delete_token"]; leaked {
+		t.Error("export must not include delete_token")
 	}
 
 	// Comment shape must use "author" not "author_display_name"
@@ -459,19 +460,21 @@ func seedReviewCommentGetID(t *testing.T, baseURL, token, body string) string {
 	return result.ID
 }
 
-// reviewRoundFromAPI fetches the current review_round for a token from crit-web.
+// reviewRoundFromAPI fetches the current review_round for a token from
+// crit-web's status endpoint. The document endpoint no longer returns it.
 func reviewRoundFromAPI(t *testing.T, baseURL, token string) int {
 	t.Helper()
-	resp, err := http.Get(fmt.Sprintf("%s/api/reviews/%s/document", baseURL, token))
+	resp, err := http.Get(fmt.Sprintf("%s/api/reviews/%s/status", baseURL, token))
 	if err != nil {
-		t.Fatalf("document request failed: %v", err)
+		t.Fatalf("status request failed: %v", err)
 	}
 	defer resp.Body.Close()
-	var body struct {
-		ReviewRound int `json:"review_round"`
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status request: HTTP %d", resp.StatusCode)
 	}
+	var body ReviewStatus
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		t.Fatalf("decoding document: %v", err)
+		t.Fatalf("decoding status: %v", err)
 	}
 	return body.ReviewRound
 }
@@ -1348,10 +1351,13 @@ func TestShareSyncExport(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, key := range []string{"review_round", "share_url", "delete_token"} {
+	for _, key := range []string{"review_round", "share_url"} {
 		if exportBody[key] == nil {
 			t.Errorf("export missing %q", key)
 		}
+	}
+	if _, leaked := exportBody["delete_token"]; leaked {
+		t.Error("export must not include delete_token")
 	}
 
 	// Verify comment shape uses "author" not internal fields
@@ -1670,7 +1676,7 @@ func TestShareSyncOrphanedFile(t *testing.T) {
 		{File: "old-code.go", Body: "file-level note about removal", Scope: "file"},
 	}
 
-	url, _, err := shareFilesToWeb(files, comments, baseURL, 2, "", nil, "", "", "")
+	url, _, err := shareFilesToWeb(files, comments, nil, baseURL, 2, "", nil, "", "", "", "")
 	if err != nil {
 		t.Fatalf("sharing with orphaned file failed: %v", err)
 	}

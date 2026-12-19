@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	posixpath "path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -550,7 +551,7 @@ func mergeProjectHooks(merged *Config, project Config) {
 // Runtime defaults (share_url, ignore_patterns) are applied when no config
 // file explicitly sets those fields. share_url is global-only — project config
 // cannot override it. To suppress the share_url default, set it to "" in
-// ~/.crit.config.json.
+// the global config file.
 func LoadConfig(projectDir string) Config { //nolint:gocyclo // Config precedence is kept explicit for auditability.
 	// 1. Global config
 	global, globalPresence, err := LoadConfigFile(GlobalConfigPath())
@@ -733,7 +734,7 @@ func CustomCSSPath() string {
 	return userdirs.CustomCSS(home)
 }
 
-// SaveGlobalConfig performs a read-modify-write on ~/.crit.config.json.
+// SaveGlobalConfig performs a read-modify-write on the global config file.
 // It uses map[string]json.RawMessage to preserve unknown keys.
 // The apply function receives the raw map and should set or delete keys as needed.
 // The file is written with 0600 permissions since it may contain auth_token.
@@ -846,7 +847,7 @@ func slUserName() string {
 //   - "*.ext"         → matches files ending in .ext anywhere
 //   - "dir/"          → matches all files under dir/
 //   - "exact.file"    → matches filename anywhere in tree
-//   - "path/*.ext"    → filepath.Match against full path
+//   - "path/*.ext"    → path.Match against full path
 func MatchPattern(pattern, path string) bool {
 	// Patterns are POSIX-style ("dir/", "path/*.ext"). On Windows incoming
 	// paths may carry backslashes (raw output from filepath.WalkDir / Rel);
@@ -859,15 +860,16 @@ func MatchPattern(pattern, path string) bool {
 		return strings.HasPrefix(path, prefix) || strings.Contains(path, "/"+prefix)
 	}
 
-	// If pattern contains /, match against full path
+	// If pattern contains /, match against full path. path.Match, not
+	// filepath.Match: on Windows the latter lets "*" and "?" match "/".
 	if strings.Contains(pattern, "/") {
-		matched, _ := filepath.Match(pattern, path)
+		matched, _ := posixpath.Match(pattern, path)
 		return matched
 	}
 
 	// Match against filename only
-	filename := filepath.Base(path)
-	matched, _ := filepath.Match(pattern, filename)
+	filename := posixpath.Base(path)
+	matched, _ := posixpath.Match(pattern, filename)
 	return matched
 }
 

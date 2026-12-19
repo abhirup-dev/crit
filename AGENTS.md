@@ -40,9 +40,9 @@ crit/
 4. **markdown-it for parsing** — chosen because it provides `token.map` (source line mappings per block)
 5. **Block-level splitting** — lists, code blocks, tables, blockquotes split into per-item/per-line/per-row blocks so each source line is independently commentable
 6. **Diff rendering is `@pierre/diffs`** — the review list (git and files mode) is one Pierre `CodeView`: virtualization, sticky headers, Shiki highlighting in a worker pool, word diffs, split/unified, context expansion. Crit supplies the file header, comments/forms as annotations, keyboard focus and jumps. Rendered markdown (Document view) is Crit's line-block document inside a Pierre item. Story chapters use Pierre `FileDiff`. See `docs/frontend-js.md`.
-7. **Comments reference source line numbers** — stored in `~/.crit/reviews/<key>.json` with per-file sections
+7. **Comments reference source line numbers** — stored in `<state>/reviews/<key>/review.json` (the state folder, `userdirs.StateDir`) with per-file sections
 8. **Real-time output** — review file written on every comment change (200ms debounce)
-9. **File watching** — git mode polls `git status --porcelain`; files mode polls mtimes; reloads via SSE
+9. **File watching** — files mode polls mtimes; reloads via SSE. Git mode counts the agent's edits only while waiting for the agent: each tick stats the session files, their dirs and the repo root (no git run; not `.git/index`, which read-only `git status` rewrites); `git status --porcelain` is a backstop that runs off the watch loop, only while a browser is connected, waiting 10x its last duration (1s to 5 min) between runs (`internal/session/watch_git.go`)
 10. **Localhost by default** — server binds to `127.0.0.1` (no CORS headers needed). Non-loopback `--host` / `CRIT_HOST` / global `host`, or any `public_url`, require `--allow-unauthenticated-network` / `CRIT_ALLOW_UNAUTHENTICATED_NETWORK=1` (Crit has no network auth).
 11. **Two-level config** — global config (`~/.config/crit/config.json`, legacy `~/.crit.config.json`; resolved by `internal/userdirs`) merged with `.crit.config.json` (project), CLI flags override both. `agent_cmd`, `auth_token`, `share_url`, and `plan_approve_mode` are global-only (prevents malicious repos from hijacking agent commands, redirecting share requests, or weakening Claude Code permissions)
 12. **Headless CLI comment** — `crit comment` writes directly to the review file without starting the server; SSE notifies any running server
@@ -82,18 +82,18 @@ crit live <url>               # Review a running web app in live mode (also: cri
 crit preview <file.html>      # Review a local HTML file in preview mode (also: crit <file.html>); an Excalidraw scene (crit <file.excalidraw>) previews as a canvas
 crit stop [--all]             # Stop daemon for current directory; --all stops every daemon
 crit status [--json]          # Show review file path, daemon status, comment stats
-crit resume [--list | <id>]   # Pick a stored review to reopen (interactive list of ~/.crit/reviews)
+crit resume [--list | <id>]   # Pick a stored review to reopen (interactive list of every state folder's reviews/)
 crit cleanup [--days N] [--force]  # Delete stale review files from every state folder's reviews/
 crit migrate-xdg [--dry-run]       # Move ~/.crit.config.json and ~/.crit/ to the XDG folders (transitional)
 crit pull [pr-number]         # Fetch GitHub PR comments into the review file
 crit push [--dry-run] [--event <type>] [-m <msg>] [--commit <sha>] [pr]  # Post review comments as a GitHub PR review
 crit pr [num|url]             # Thin shim — forwards to `crit review --pr <n>`; no arg = PR for current branch
-crit fetch ...                # Fetch remote artefacts (see runFetch)
+crit fetch [--wait [--timeout <dur>] [--until <states>]]  # Pull crit-web comments and responses; --wait blocks for a crit-web response and prints the finish prompt
 crit comment <path>:<line[-end]> <body>         # Add a comment (no server needed)
 crit comment --selector <css> [--route <path>] <body>  # Pin a DOM element (live or HTML preview)
 crit comment --reply-to <id> [--resolve] <body> # Reply to a comment
 crit comment --json [--file <path>] [--author <name>]  # Bulk add comments from JSON (stdin or --file; - = stdin)
-crit share <file> [file...]   # Share files to crit-web, print URL
+crit share [--wait ...] <file> [file...]  # Share files to crit-web, print URL; --wait then waits like `crit fetch --wait`
 crit unpublish                # Remove shared review from crit-web
 crit config [--generate]      # Print resolved config (or starter template)
 crit install <agent>          # Install integration config for an AI tool
@@ -107,13 +107,13 @@ crit help | --help | -h       # Show help
 ```
 </important>
 
-<important if="you are working with config files (~/.crit.config.json or .crit.config.json) or adding a config key">
+<important if="you are working with config files (the global config or .crit.config.json) or adding a config key">
 
 Two-level JSON config files, merged (project overrides global):
 
 User-level paths (global config, `prompts/`, `hooks/`, `custom.css`, and the state root holding `sessions/`, `reviews/`, `plans/`, `plan-sessions.json`, `stats.json`, `exports/`) are resolved only through `internal/userdirs`: XDG location if it exists, else the legacy `~/.crit.config.json` / `~/.crit/` one if it exists, else legacy on an existing install and XDG (`$XDG_CONFIG_HOME/crit`, `$XDG_STATE_HOME/crit`) on a fresh one. Never join `".crit"` onto the home directory directly. `testutil.SetHome` seeds `~/.crit` so tests see the legacy layout; use `testutil.SetFreshHome` for XDG cases.
 
-- **Global**: `~/.crit.config.json` — user-wide defaults
+- **Global**: `~/.config/crit/config.json` (legacy `~/.crit.config.json`) — user-wide defaults
 - **Project**: `.crit.config.json` in repo root — per-project overrides
 
 Config keys: `port`, `host`, `no_open`, `share_url`, `quiet`, `output`, `author`, `base_branch`, `ignore_patterns`, `auto_viewed_patterns`, `default_markdown_view`, `agent_cmd`, `auth_token`, `auth_user_name`, `auth_user_email`, `auth_user_id`, `plan_approve_mode`, `cleanup_on_approve`, `notify_on_round_ready`, `disable_stats`, `no_update_check`, `no_integration_check`, `vcs`, `proxy_auth`, `live_cookie`, `live_cookie_file`, `live_cdp_url`, `close_on_approve_after_ms`, `stale_review_days`, `remote_images`, `languages`.
@@ -128,7 +128,7 @@ Config keys: `port`, `host`, `no_open`, `share_url`, `quiet`, `output`, `author`
 - `stale_review_days` (default: `14`) — age in days after which the background sweep started by `crit review` / `crit plan` deletes an untouched review; unset or non-positive values use the default. Not included in `crit config --generate` scaffolding.
 - `notify_on_round_ready` (default: `false`) — opt in to a desktop notification when a review round becomes ready for the human. On macOS, install `terminal-notifier` so the notification's click action opens the review URL; without it, clicking falls back to AppleScript `display notification`, which macOS attributes to Script Editor instead of the browser
 - `remote_images` (default: `[]`) — hosts whose http(s) images and media the review page loads without a click (`"img.shields.io"`, `"*.example.com"` = subdomains only, `"*"` = any). Goes into the page CSP (`img-src`/`media-src`, `internal/server/csp.go`) and into index.html's `crit-remote-images` meta tag for `web/crit-remote-images.js`. Invalid entries are dropped with a stderr warning; a project-level value is ignored with a warning.
-- `disable_stats` (default: `false`) — disable session stats recording to `~/.crit/stats.json`
+- `disable_stats` (default: `false`) — disable session stats recording to `<state>/stats.json`
 - `ignore_patterns` are unioned (global + project both apply); types: `*.ext`, `dir/`, `exact.file`, `path/*.ext`
 - `auto_viewed_patterns` are unioned (global + project both apply); matched client-side against file paths and applied once per launch to auto-mark matching files viewed (collapsed). No runtime default (empty). Plumbed through `/api/config` only — Go does no glob matching.
 - `default_markdown_view` (`"diff"` | `"document"`, default unset = diff in git mode) — initial view for markdown files (Document/Diff toggle) in git mode. Project **overrides** global (scalar, not unioned). Invalid values are ignored with a stderr warning. No CLI flag. Plumbed through `/api/config` only.
@@ -220,7 +220,7 @@ CI runs E2E on PRs via `.github/workflows/test.yml`; a separate `coverage.yml` u
 
 `share_integration_test.go` exercises the crit ↔ crit-web share flow. When modifying share logic, the share payload, comment sync, or any crit-web interaction:
 
-1. Run: `make e2e-share` (or `./scripts/e2e-share.sh`)
+1. Run: `make e2e-share` (self-hosted, then hosted crit-web; or `./scripts/e2e-share.sh [--hosted]`). Set `CRIT_OLD_WEB_DIR` and `CRIT_OLD_BINARY` to also run the old crit-web / old CLI compatibility tests
 2. Add new test cases for new share functionality — name them `TestShareSync*`
 3. Inspect on web: `./scripts/e2e-share.sh --serve` starts crit-web and logs review URLs
 
@@ -244,7 +244,7 @@ All routes wrapped with `s.withReady` return 503 until session init completes �
 
 Session-scoped:
 
-- `GET  /api/health` — liveness probe (no readiness gate; used for daemon health checks); `{status, browser_clients, api_version}` — bump `APIVersion` only for breaking HTTP API changes; missing `api_version` = 0
+- `GET  /api/health` — liveness probe (no readiness gate; used for daemon health checks); `{status, browser_clients, review_clients, api_version}` (`review_clients` = review-cycle requests waiting for a finish) — bump `APIVersion` only for breaking HTTP API changes; missing `api_version` = 0
 - `GET  /api/qr` — QR code for current shared URL
 - `POST /api/shutdown?pid=<daemon pid>` - graceful stop, same path as SIGTERM; CLI-only (403 on `Sec-Fetch-Site`/`Origin`), 409 when `pid` is another daemon's (checked before readiness, so also during init)
 - `GET  /api/session` — session metadata
@@ -252,7 +252,9 @@ Session-scoped:
 - `GET  /api/review-cycle` — review-cycle metadata (round number, edits-since-last)
 - `POST /api/share` — perform a share (POST to crit-web `/api/reviews`); returns URL+delete_token
 - `POST /api/share-url` / `DELETE /api/share-url` — persist or unpublish shared URL
-- `POST /api/finish` — write review file, return prompt for agent
+- `POST /api/finish` — write review file, return prompt for agent. Optional JSON body `{state, body}`: `state` is `commented` | `approved` | `changes_requested`, `body` an optional summary. No state → approved when no comment is unresolved, else commented. Appends a response to the review file's `responses`
+- `GET  /api/responses` — the review's responses (finished reviews), oldest first
+- `POST /api/responses/merge` — merge crit-web responses the browser pulled through the proxy_auth popup relay (`{responses: [...]}` in crit-web's shape)
 - `GET  /api/events` — SSE stream (file-changed, edit-detected, server-shutdown)
 - `GET  /api/wait-for-event` — long-poll until finish (used by `crit` daemon mode)
 - `POST /api/round-complete` — agent signals all edits done; triggers new round
@@ -271,12 +273,12 @@ File-scoped (require `?path=X`):
 
 - `GET  /api/file?path=X` — file content + metadata
 - `GET  /api/file/diff?path=X` — diff hunks (git diff for code; inter-round diff for markdown)
-- `GET|POST /api/file/comments?path=X` — list/add comments (10MB body limit on POST)
+- `GET|POST /api/file/comments?path=X` — list/add comments (10MB body limit on POST); a line comment with a stale `file_hash` returns 409
 - `PUT|DELETE /api/comment/{id}?path=X` — update or delete (10MB body limit on PUT)
 - `POST|PUT|DELETE /api/comment/{id}/replies[/{rid}]?path=X` — reply CRUD
 - `PUT /api/comment/{id}/resolve?path=X` — set resolved state
 
-Static: `GET /files/<path>` — serve files from repo root (path traversal protected). `GET /custom.css` — the user's `~/.crit/custom.css` (204 when absent or unusable). `GET /` — embedded frontend assets.
+Static: `GET /files/<path>` — serve files from repo root (path traversal protected). `GET /custom.css` — the user's `custom.css` (`userdirs.CustomCSS`; 204 when absent or unusable). `GET /` — embedded frontend assets.
 </important>
 
 <important if="you are modifying server security, request handling, or path-validation logic">
@@ -296,7 +298,7 @@ Static: `GET /files/<path>` — serve files from repo root (path traversal prote
 
 Frontend split: `index.html` (HTML shell), `app.js` (all logic), `style.css` (layout/components), `theme.css` (theme variables).
 
-User stylesheet: `~/.crit/custom.css` (`config.CustomCSSPath()`) is served at `GET /custom.css` and linked as `<link id="critCustomCSS">`, which must stay the last stylesheet in `index.html` and `themes.html` (the live bootstrap inserts `style-live.css` before it). The Settings "Custom CSS" card reads `custom_css_path` / `custom_css_exists` from `/api/config`; the "Use custom CSS" switch (`customCSS` setting) disables the link via `crit-theme-palette.js`. `data-crit-mode` (`light` | `dark`) on `<html>` is for user stylesheets, so keep it and the `--crit-*` variables stable.
+User stylesheet: `custom.css` in the global config folder (`config.CustomCSSPath()`) is served at `GET /custom.css` and linked as `<link id="critCustomCSS">`, which must stay the last stylesheet in `index.html` and `themes.html` (the live bootstrap inserts `style-live.css` before it). The Settings "Custom CSS" card reads `custom_css_path` / `custom_css_exists` from `/api/config`; the "Use custom CSS" switch (`customCSS` setting) disables the link via `crit-theme-palette.js`. `data-crit-mode` (`light` | `dark`) on `<html>` is for user stylesheets, so keep it and the `--crit-*` variables stable.
 
 ### Multi-file state model
 
@@ -371,7 +373,7 @@ When the agent runs `crit` again (or calls `POST /api/round-complete`):
 - Diff toggle for markdown shows inter-round changes
 </important>
 
-<important if="you are modifying daemon spawning, session lookup, or ~/.crit/sessions/">
+<important if="you are modifying daemon spawning, session lookup, or <state>/sessions/">
 
 `crit` manages a background daemon for seamless multi-round reviews:
 
@@ -391,17 +393,17 @@ The daemon signals readiness (via OS pipe) as soon as the HTTP port is bound, bu
 
 ### Session registry
 
-Daemon state in `~/.crit/sessions/`, one file per session.
+Daemon state in `<state>/sessions/` (the state folder, `userdirs.StateDir`), one file per session. New daemons register in the current state folder; lookups (`FindAliveSession`, `ListAllSessions`, `crit stop`, `crit cleanup`) read every state folder (`userdirs.StateDirs`), since a daemon started with another `XDG_STATE_HOME` registers elsewhere.
 - Git mode (no args): `sha256(cwd + "\0" + branch)[:12]`
 - File mode (args present): `sha256(cwd + "\0" + args...)[:12]` (branch excluded — file reviews aren't branch-dependent)
 
-Session file: `{"pid", "port", "cwd", "args", "branch", "review_path", "started_at"}`. Review data lives at `~/.crit/reviews/<key>.json` (same key).
+Session file: `{"pid", "port", "cwd", "args", "branch", "review_path", "started_at"}`. Review data lives at `<state>/reviews/<key>/` (same key).
 
 `crit _serve` runs the server in foreground (used by daemon spawning, not user-facing).
 
 ### Resuming a dead session
 
-The session file is deleted as soon as its daemon dies, so a stopped session can only be found through its review folder. `review.json` therefore records `cwd` alongside `cli_args`: the session key is a hash of the cwd, so the directory cannot be recovered from the key. `crit resume` lists the folders under `~/.crit/reviews/` and hands the chosen key to `crit --session <id>`, which rebuilds the `_serve` argv (`daemonArgsForReconnect`) and respawns the daemon in the recorded directory via `StartDaemonInDir`. Reviews written before the `cwd` field existed resume in the current directory, as they always did.
+The session file is deleted as soon as its daemon dies, so a stopped session can only be found through its review folder. `review.json` therefore records `cwd` alongside `cli_args`: the session key is a hash of the cwd, so the directory cannot be recovered from the key. `crit resume` lists the folders under every state folder's `reviews/` and hands the chosen key to `crit --session <id>`, which rebuilds the `_serve` argv (`daemonArgsForReconnect`) and respawns the daemon in the recorded directory via `StartDaemonInDir`. Reviews written before the `cwd` field existed resume in the current directory, as they always did.
 </important>
 
 <important if="you are reviewing code or evaluating audit findings for this project">

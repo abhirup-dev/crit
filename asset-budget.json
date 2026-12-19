@@ -39,7 +39,7 @@
     },
     {
       "path": "web/style.css",
-      "gzipBytes": 41000,
+      "gzipBytes": 42000,
       "note": "review page styles; homepage/legal pages use Tailwind, not this file"
     }
   ],
@@ -51,6 +51,6 @@
     }
   ],
   "totalJsGzipBytes": 2300000,
-  "binaryBytes": 25165824,
+  "binaryBytes": 26214400,
   "pierreDirBytes": 2200000
 }

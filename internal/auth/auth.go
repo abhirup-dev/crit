@@ -15,7 +15,6 @@ import (
 
 	"github.com/tomasz-tomczyk/crit/internal/browser"
 	"github.com/tomasz-tomczyk/crit/internal/config"
-	"github.com/tomasz-tomczyk/crit/internal/vcs"
 	"golang.org/x/term"
 )
 
@@ -75,7 +74,7 @@ func parseAuthLoginFlags(args []string) authLoginFlags {
 
 func runAuthLogin(args []string) {
 	flags := parseAuthLoginFlags(args)
-	cfg := loadShareConfig()
+	cfg := config.LoadCurrentConfigOrGlobal()
 	target, ok, err := config.SelectShareTarget(flags.shareURL, flags.shareURL != "", cfg)
 	if err != nil || !ok {
 		if err == nil {
@@ -354,7 +353,7 @@ func saveAuthSessionForTarget(serverURL string, token tokenResponse, setDefault 
 
 func runAuthLogout(args []string) {
 	flags := parseAuthLoginFlags(args)
-	cfg := loadShareConfig()
+	cfg := config.LoadCurrentConfigOrGlobal()
 	target, ok, err := config.SelectShareTarget(flags.shareURL, flags.shareURL != "", cfg)
 	if err != nil || !ok {
 		if err != nil {
@@ -410,7 +409,7 @@ func revokeToken(serverURL string, token string) bool {
 
 func runAuthWhoami(args []string) {
 	flags := parseAuthLoginFlags(args)
-	cfg := loadShareConfig()
+	cfg := config.LoadCurrentConfigOrGlobal()
 	if len(args) == 0 {
 		if targets, err := config.ResolveShareTargets(cfg); err == nil && len(targets) > 1 {
 			for _, target := range targets {
@@ -591,7 +590,7 @@ func ClearTargetAuth(serverURL string) {
 }
 
 func LazyBackfillTargetAuth(serverURL string) {
-	cfg := loadShareConfig()
+	cfg := config.LoadCurrentConfigOrGlobal()
 	target, ok, err := config.FindShareTarget(cfg, serverURL)
 	if err != nil || !ok || target.Auth.Token == "" || target.Auth.UserID != "" {
 		return
@@ -632,17 +631,6 @@ func ShowLoginHint() {
 		return nil
 	})
 	_ = err // best-effort hint; non-hint errors are also harmless
-}
-
-func loadShareConfig() config.Config {
-	cfgDir := ""
-	if v := vcs.DetectVCS(""); v != nil {
-		cfgDir, _ = v.RepoRoot()
-	}
-	if cfgDir == "" {
-		cfgDir, _ = os.Getwd()
-	}
-	return config.LoadConfig(cfgDir)
 }
 
 func resolveAuthToken(cfg config.Config) string {

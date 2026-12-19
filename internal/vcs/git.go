@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,11 +36,17 @@ type DiffLine = diff.DiffLine
 // to guarantee diff output is the standard unified format regardless of how
 // the user has configured external diff tools (e.g. difftastic). Issue #380
 // surfaced cases where `--no-ext-diff` alone wasn't enough.
+//
+// It also removes the global pathspec variables. Git refuses to run when
+// `--literal-pathspecs` is combined with GIT_GLOB_PATHSPECS or
+// GIT_ICASE_PATHSPECS, and crit always passes exact file paths.
 func stripExternalDiffEnv() []string {
 	env := os.Environ()
 	out := make([]string, 0, len(env))
 	for _, e := range env {
-		if strings.HasPrefix(e, "GIT_EXTERNAL_DIFF=") || strings.HasPrefix(e, "GIT_DIFF_OPTS=") {
+		if strings.HasPrefix(e, "GIT_EXTERNAL_DIFF=") || strings.HasPrefix(e, "GIT_DIFF_OPTS=") ||
+			strings.HasPrefix(e, "GIT_GLOB_PATHSPECS=") || strings.HasPrefix(e, "GIT_ICASE_PATHSPECS=") ||
+			strings.HasPrefix(e, "GIT_NOGLOB_PATHSPECS=") || strings.HasPrefix(e, "GIT_LITERAL_PATHSPECS=") {
 			continue
 		}
 		out = append(out, e)
@@ -168,11 +175,9 @@ func detectDefaultBranch() string {
 	cmd := exec.Command("git", "symbolic-ref", "refs/remotes/origin/HEAD")
 	out, err := cmd.Output()
 	if err == nil {
-		ref := strings.TrimSpace(string(out))
-		// refs/remotes/origin/main -> main
-		parts := strings.Split(ref, "/")
-		if len(parts) > 0 {
-			return parts[len(parts)-1]
+		branch, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "refs/remotes/origin/")
+		if ok && branch != "" {
+			return branch
 		}
 	}
 
@@ -1344,15 +1349,17 @@ func parseNameStatus(output string) []FileChange {
 func fileStatusInRepo(path, repoRoot, baseRef string) string {
 	if baseRef == "" {
 		// No base ref — check if the file is tracked at all.
-		cmd := exec.Command("git", "ls-files", "--error-unmatch", "--", path)
+		cmd := exec.Command("git", "--literal-pathspecs", "ls-files", "--error-unmatch", "--", path)
 		cmd.Dir = repoRoot
+		cmd.Env = stripExternalDiffEnv()
 		if err := cmd.Run(); err != nil {
 			return "untracked"
 		}
 		return "modified"
 	}
-	cmd := exec.Command("git", "diff", "--name-status", "-z", baseRef, "--", path)
+	cmd := exec.Command("git", "--literal-pathspecs", "diff", "--name-status", "-z", baseRef, "--", path)
 	cmd.Dir = repoRoot
+	cmd.Env = stripExternalDiffEnv()
 	out, err := cmd.Output()
 	if err != nil {
 		return "untracked"
@@ -1361,8 +1368,9 @@ func fileStatusInRepo(path, repoRoot, baseRef string) string {
 	if line == "" {
 		// File exists but is unchanged relative to baseRef.
 		// Check if it's tracked; if not, it's untracked.
-		chk := exec.Command("git", "ls-files", "--error-unmatch", "--", path)
+		chk := exec.Command("git", "--literal-pathspecs", "ls-files", "--error-unmatch", "--", path)
 		chk.Dir = repoRoot
+		chk.Env = stripExternalDiffEnv()
 		if err := chk.Run(); err != nil {
 			return "untracked"
 		}
@@ -1391,7 +1399,7 @@ func dedup(changes []FileChange) []FileChange {
 // diffBaseArgs returns the leading git diff arguments. When ignoreWhitespace
 // is true, "-w" is inserted right after "--no-ext-diff" (GitHub's ?w=1 parity).
 func diffBaseArgs(ignoreWhitespace bool) []string {
-	args := []string{"-c", "diff.external=", "diff", "--no-color", "--no-ext-diff"}
+	args := []string{"--literal-pathspecs", "-c", "diff.external=", "diff", "--no-color", "--no-ext-diff"}
 	if ignoreWhitespace {
 		args = append(args, "-w")
 	}
@@ -1631,6 +1639,193 @@ func ParseUnifiedDiff(diff string) []DiffHunk {
 		hunks = append(hunks, *current)
 	}
 	return hunks
+}
+
+// splitGitDiffByFile splits `diff --git` output that covers several files
+// into one chunk per file, for ParseUnifiedDiff. Each chunk is keyed by the
+// file's path on the new side, or the old side for a deletion. A chunk whose
+// path can't be read (a rename with no content change) is left out.
+func splitGitDiffByFile(out string) map[string]string {
+	chunks := map[string]string{}
+	var cur []string
+	flush := func() {
+		if len(cur) == 0 {
+			return
+		}
+		if p := gitDiffChunkPath(cur); p != "" {
+			chunks[p] = strings.Join(cur, "\n") + "\n"
+		}
+		cur = nil
+	}
+	for _, line := range strings.Split(out, "\n") {
+		if strings.HasPrefix(line, "diff --git ") {
+			flush()
+			cur = []string{line}
+			continue
+		}
+		if cur != nil {
+			cur = append(cur, line)
+		}
+	}
+	flush()
+	return chunks
+}
+
+// gitDiffChunkPath reads a file's path from its chunk of `diff --git` output:
+// the +++ line, else the --- line (deletion), else the header (binary or
+// mode-only changes have no ---/+++ lines).
+func gitDiffChunkPath(lines []string) string {
+	var oldPath, newPath string
+	for _, line := range lines[1:] {
+		if strings.HasPrefix(line, "@@") {
+			break
+		}
+		if p, ok := strings.CutPrefix(line, "+++ "); ok {
+			newPath = gitDiffSidePath(p, "b/")
+		} else if p, ok := strings.CutPrefix(line, "--- "); ok {
+			oldPath = gitDiffSidePath(p, "a/")
+		}
+	}
+	if newPath != "" {
+		return newPath
+	}
+	if oldPath != "" {
+		return oldPath
+	}
+	return gitDiffHeaderPath(strings.TrimPrefix(lines[0], "diff --git "))
+}
+
+// gitDiffSidePath strips prefix ("a/" or "b/") from one side's path, undoing
+// git's C-style quoting first. It returns "" for /dev/null.
+func gitDiffSidePath(s, prefix string) string {
+	s = strings.TrimRight(s, "\t\r")
+	if strings.HasPrefix(s, `"`) {
+		u, err := strconv.Unquote(s)
+		if err != nil {
+			return ""
+		}
+		s = u
+	}
+	p, ok := strings.CutPrefix(s, prefix)
+	if !ok {
+		return ""
+	}
+	return p
+}
+
+// gitDiffHeaderPath reads the path from the "a/X b/X" part of a diff --git
+// header. Unquoted, a path may itself contain " b/", so only the form where
+// both sides name the same path is read.
+func gitDiffHeaderPath(rest string) string {
+	rest = strings.TrimRight(rest, "\r")
+	if strings.HasPrefix(rest, `"`) {
+		q, err := strconv.QuotedPrefix(rest)
+		if err != nil {
+			return ""
+		}
+		return gitDiffSidePath(strings.TrimPrefix(rest[len(q):], " "), "b/")
+	}
+	if len(rest)%2 == 0 {
+		return ""
+	}
+	half := (len(rest) - 1) / 2
+	a, b := rest[:half], rest[half+1:]
+	if rest[half] != ' ' || !strings.HasPrefix(a, "a/") || !strings.HasPrefix(b, "b/") || a[2:] != b[2:] {
+		return ""
+	}
+	return b[2:]
+}
+
+// absGitDir returns the absolute path of the git dir for the repo at dir. In
+// a linked worktree this is .git/worktrees/<name>, not <root>/.git.
+func absGitDir(dir string) (string, error) {
+	out, err := runGit(context.Background(), dir, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// largeIndexSize is the index size above which git status gets slow without
+// the untracked cache or fsmonitor. An index entry takes about 80-100 bytes,
+// so 10 MB is roughly 100k tracked files.
+const largeIndexSize = 10 << 20
+
+// SlowStatusHint returns a one-line tip when the repo at dir is large and
+// neither the untracked cache nor fsmonitor is turned on, else "". It reads
+// the index size and git config only; it never runs git status.
+func SlowStatusHint(dir string) string {
+	return slowStatusHint(dir, largeIndexSize, runtime.GOOS)
+}
+
+func slowStatusHint(dir string, minIndexSize int64, goos string) string {
+	gitDir, err := absGitDir(dir)
+	if err != nil {
+		return ""
+	}
+	// With core.splitIndex most entries live in sharedindex.<sha> and the
+	// index file is small, so the hint may not show. That is acceptable.
+	info, err := os.Stat(filepath.Join(gitDir, "index"))
+	if err != nil || info.Size() < minIndexSize {
+		return ""
+	}
+	if statusCacheConfigured(dir) {
+		return ""
+	}
+	cmd := "git config core.untrackedCache true"
+	// The built-in fsmonitor daemon only exists on macOS and Windows.
+	if goos == "darwin" || goos == "windows" {
+		cmd += " && git config core.fsmonitor true"
+	}
+	return "Tip: this repo is large, so git status is slow. To speed it up, run: " + cmd
+}
+
+// statusCacheConfigured reports whether git status is already sped up: the
+// untracked cache is on, or fsmonitor is set. core.untrackedCache wins when
+// set; otherwise feature.manyFiles turns the cache on. core.untrackedCache=keep
+// and an fsmonitor hook path both count as on.
+func statusCacheConfigured(dir string) bool {
+	out, err := runGit(context.Background(), dir, "config", "--get-regexp",
+		`^(core\.untrackedcache|core\.fsmonitor|feature\.manyfiles)$`)
+	if err != nil {
+		// Exit code 1 means none of the keys is set.
+		return false
+	}
+	values := map[string]bool{}
+	for _, line := range strings.Split(string(out), "\n") {
+		if line == "" {
+			continue
+		}
+		// Later lines override earlier ones, as in git.
+		values[strings.ToLower(configKey(line))] = configBool(line)
+	}
+	untracked, ok := values["core.untrackedcache"]
+	if !ok {
+		untracked = values["feature.manyfiles"]
+	}
+	return untracked || values["core.fsmonitor"]
+}
+
+// configKey returns the key of a `git config --get-regexp` line.
+func configKey(line string) string {
+	key, _, _ := strings.Cut(line, " ")
+	return key
+}
+
+// configBool reads the value of a `git config --get-regexp` line as git
+// would. A bare key ("[core] fsmonitor") prints with no space and means true;
+// an empty value ("fsmonitor =") prints with a trailing space and means false.
+// Any value other than a false word counts as true (keep, a hook path).
+func configBool(line string) bool {
+	_, value, found := strings.Cut(line, " ")
+	if !found {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "", "false", "no", "off", "0":
+		return false
+	}
+	return true
 }
 
 // WorkingTreeFingerprint returns a string representing the current working tree state.

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/tomasz-tomczyk/crit/internal/config"
 	"github.com/tomasz-tomczyk/crit/internal/session"
 )
 
@@ -53,7 +54,7 @@ func TestExportWrappers_Smoke(t *testing.T) {
 		t.Errorf("remap preview file = %q, want %q", comments[0].File, "docs/preview.html")
 	}
 
-	cfg := LoadShareConfig()
+	cfg := config.LoadCurrentConfigOrGlobal()
 	_ = ResolveShareURL("", cfg, "https://fallback")
 	_ = ResolveAuthToken(cfg)
 
@@ -69,7 +70,7 @@ func TestExportWrappers_Smoke(t *testing.T) {
 		LastShareHash: "stale",
 		ReviewRound:   1,
 	}
-	result, err := UpsertShareToWeb(upsertCfg, []ShareFile{{Path: "a.md", Content: "new"}}, nil, "")
+	result, err := UpsertShareToWeb(upsertCfg, []ShareFile{{Path: "a.md", Content: "new"}}, nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

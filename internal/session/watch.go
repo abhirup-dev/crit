@@ -3,6 +3,7 @@ package session
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -47,37 +48,53 @@ func (s *Session) RefreshDiffs() {
 	s.mu.RUnlock()
 
 	// Compute diffs without holding any lock
-	type diffResult struct {
-		path  string
-		hunks []vcs.DiffHunk
-	}
-	results := make([]diffResult, 0, len(snapshots))
+	hunksByPath := make(map[string][]vcs.DiffHunk, len(snapshots))
+	var diffPaths []string
 	for _, snap := range snapshots {
-		var hunks []vcs.DiffHunk
 		if snap.status == "added" || snap.status == "untracked" {
-			hunks = vcs.FileDiffUnifiedNewFile(snap.content)
-		} else if vc != nil {
-			h, err := vc.FileDiffUnified(snap.path, baseRef, repoRoot, false)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "Warning: diff failed for %s: %v\n", snap.path, err)
-			} else {
-				hunks = h
-			}
+			hunksByPath[snap.path] = vcs.FileDiffUnifiedNewFile(snap.content)
+		} else {
+			diffPaths = append(diffPaths, snap.path)
 		}
-		results = append(results, diffResult{path: snap.path, hunks: hunks})
 	}
+	maps.Copy(hunksByPath, diffsAgainstBase(vc, diffPaths, baseRef, repoRoot))
 
 	// Assign results under write lock — look up by path, not stale pointer
 	s.mu.Lock()
-	for _, r := range results {
+	for _, snap := range snapshots {
 		for _, f := range s.Files {
-			if f.Path == r.path {
-				f.DiffHunks = r.hunks
+			if f.Path == snap.path {
+				f.DiffHunks = hunksByPath[snap.path]
 				break
 			}
 		}
 	}
 	s.mu.Unlock()
+}
+
+// diffsAgainstBase diffs paths against baseRef: all in one call when the
+// backend offers a batch diff, then on its own each path the batch left out.
+// A path whose diff fails is missing from the result.
+func diffsAgainstBase(vc vcs.VCS, paths []string, baseRef, repoRoot string) map[string][]vcs.DiffHunk {
+	out := batchDiffs(vc, paths, baseRef, repoRoot)
+	if out == nil {
+		out = make(map[string][]vcs.DiffHunk, len(paths))
+	}
+	if vc == nil {
+		return out
+	}
+	for _, p := range paths {
+		if _, ok := out[p]; ok {
+			continue
+		}
+		h, err := vc.FileDiffUnified(p, baseRef, repoRoot, false)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: diff failed for %s: %v\n", p, err)
+			continue
+		}
+		out[p] = h
+	}
+	return out
 }
 
 // RefreshFileList re-runs ChangedFiles and updates the session's file list.
@@ -243,7 +260,7 @@ func buildRefreshedFileList(existing map[string]*FileEntry, changes []vcs.FileCh
 			Comments: []Comment{},
 		}
 
-		if len(changes) > lazyFileThreshold && i >= lazyFileThreshold {
+		if isLazyIndex(len(changes), i) {
 			populateLazyFile(fe, fc, numstats, true)
 		} else if fc.Status != "deleted" {
 			if data, err := os.ReadFile(absPath); err == nil {
@@ -369,66 +386,6 @@ func (s *Session) watchPollInterval() time.Duration {
 		return s.pollInterval
 	}
 	return time.Second
-}
-
-// watchGit polls `git status --porcelain` for working tree changes.
-// Used in git mode (no-args invocation).
-//
-// Git status polling only runs during the "waiting for agent" phase (between
-// POST /api/finish and POST /api/round-complete). mergeExternalCritJSON runs
-// on every tick since it only uses os.Stat.
-func (s *Session) watchGit(stop <-chan struct{}) {
-	ticker := time.NewTicker(s.watchPollInterval())
-	defer ticker.Stop()
-
-	// Read vcs.VCS once under lock — it doesn't change after session init.
-	s.mu.RLock()
-	vc := s.VCS
-	s.mu.RUnlock()
-
-	var lastFP string
-	wasWaiting := false
-
-	for {
-		select {
-		case <-stop:
-			return
-		case <-ticker.C:
-			// Check for external review file changes (e.g. crit comment).
-			s.mergeExternalCritJSON()
-
-			// Only poll vcs.VCS status while waiting for the agent to make edits.
-			if !s.isWaitingForAgent() {
-				wasWaiting = false
-				continue
-			}
-
-			var fp string
-			if vc != nil {
-				fp = vc.WorkingTreeFingerprint()
-			} else {
-				fp = vcs.WorkingTreeFingerprint()
-			}
-			if !wasWaiting {
-				// Just entered waiting state — establish baseline.
-				lastFP = fp
-				wasWaiting = true
-				continue
-			}
-			if fp == lastFP {
-				continue
-			}
-			lastFP = fp
-
-			s.IncrementEdits()
-			s.notify(SSEEvent{
-				Type:    "edit-detected",
-				Content: strconv.Itoa(s.GetPendingEdits()),
-			})
-		case <-s.roundComplete:
-			s.handleRoundCompleteGit()
-		}
-	}
 }
 
 // watchFileMtimes polls individual file mtimes for changes.

@@ -3,13 +3,13 @@ package session
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"time"
 
 	"github.com/tomasz-tomczyk/crit/internal/browser"
 	"github.com/tomasz-tomczyk/crit/internal/config"
 	"github.com/tomasz-tomczyk/crit/internal/daemon"
+	"github.com/tomasz-tomczyk/crit/internal/vcs"
 )
 
 var startDaemonForConnect = daemon.StartDaemon
@@ -63,6 +63,20 @@ func HintMissingIntegrations() {
 	hintMissingIntegrationsFor(mustGetwd(), home)
 }
 
+// HintSlowGitStatus prints a tip when the repo is large and git's untracked
+// cache and fsmonitor are both off, since git mode runs `git status` to
+// watch for the agent's edits. Printed only when a new daemon starts, so it
+// shows once per review, not every round. Skipped when
+// CRIT_NO_INTEGRATION_CHECK is set, like HintMissingIntegrations.
+func HintSlowGitStatus() {
+	if os.Getenv("CRIT_NO_INTEGRATION_CHECK") != "" {
+		return
+	}
+	if hint := vcs.SlowStatusHint(mustGetwd()); hint != "" {
+		fmt.Fprintln(os.Stderr, hint)
+	}
+}
+
 func hintMissingIntegrationsFor(cwd, home string) {
 	if InstalledAgentsFn != nil && len(InstalledAgentsFn(cwd, home)) > 0 {
 		return
@@ -97,12 +111,12 @@ func stopDaemonOnApproval(approved bool, entry daemon.SessionEntry, key string, 
 	case daemon.ShutdownWrongDaemon:
 		return
 	case daemon.ShutdownUnavailable:
-		file, err := daemon.ReadSessionFile(key)
+		owner, ok := daemon.SessionOwnerPID(key)
 		switch {
-		case err != nil:
+		case !ok:
 			// The daemon removed its session file, so it is already shutting
 			// down for another client.
-		case file.PID != entry.PID:
+		case owner != entry.PID:
 			// A newer daemon has the key; this one is not ours to signal or
 			// clean up after.
 			return
@@ -132,6 +146,8 @@ func stopDaemonOnApproval(approved bool, entry daemon.SessionEntry, key string, 
 	})
 }
 
+// backgroundCleanup sweeps only the current state root on purpose: a silent
+// automatic sweep should not touch another root (crit cleanup reads them all).
 func backgroundCleanup() {
 	revDir, err := daemon.ReviewsDir()
 	if err == nil {
@@ -142,16 +158,12 @@ func backgroundCleanup() {
 	daemon.CleanOrphanedSessions()
 }
 
+// deleteStaleReviewsSilent deletes the stale reviews and their session files
+// in the current state root. RemoveSessionFile keeps a lock someone holds.
 func deleteStaleReviewsSilent(stale []staleReview) {
-	sessDir, _ := daemon.SessionsDir()
 	for _, s := range stale {
-		if !removeStaleReviewPath(s.path) {
-			continue
-		}
-		if sessDir != "" {
-			os.Remove(filepath.Join(sessDir, s.key+".json"))
-			os.Remove(filepath.Join(sessDir, s.key+".lock"))
-			os.Remove(filepath.Join(sessDir, s.key+".log"))
+		if removeStaleReviewPath(s.path) {
+			daemon.RemoveSessionFile(s.key)
 		}
 	}
 }

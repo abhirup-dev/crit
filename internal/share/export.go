@@ -13,8 +13,6 @@ type (
 	UpsertResult           = upsertResult
 )
 
-func LoadShareConfig() config.Config { return loadShareConfig() }
-
 func ResolveShareURL(flagValue string, cfg config.Config, fallback string) string {
 	return resolveShareURL(flagValue, cfg, fallback)
 }
@@ -55,8 +53,8 @@ func MergeFetchedCommentsFor(critPath string, fetched FetchWebCommentsResult, da
 
 func FetchHasUpdates(fetched FetchWebCommentsResult) bool { return fetchHasUpdates(fetched) }
 
-func UpsertShareToWeb(cfg session.CritJSON, files []ShareFile, comments []ShareComment, authToken string) (UpsertResult, error) {
-	return upsertShareToWeb(cfg, files, comments, authToken)
+func UpsertShareToWeb(cfg session.CritJSON, files []ShareFile, comments []ShareComment, authToken, repoName string) (UpsertResult, error) {
+	return upsertShareToWeb(cfg, files, comments, authToken, repoName)
 }
 
 func UpdateShareState(critPath string, files []ShareFile, comments []ShareComment, reviewRound int, commentsSent bool) error {

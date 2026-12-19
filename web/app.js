@@ -263,9 +263,8 @@
   // panel's copy of the card keeps a plain label (scrollToCommentRef covers
   // it, and the panel is not where the quote is).
   function linkLineRefToQuote(card, comment, filePath) {
-    const file = getFileByPath(filePath);
     if (!comment.quote || comment.resolved || comment.drifted || comment.scope === 'file') return;
-    if (!file) return;
+    if (!getFileByPath(filePath)) return;
     const label = card.querySelector('.comment-line-ref');
     if (!label) return;
     label.tabIndex = 0;
@@ -307,35 +306,8 @@
     return true;
   }
 
-  function copyWithTextarea(text) {
-    const previous = document.activeElement;
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    try {
-      ta.select();
-      if (!document.execCommand('copy')) throw new Error('copy failed');
-    } finally {
-      ta.remove();
-      if (previous && previous.focus) previous.focus({ preventScroll: true });
-    }
-  }
-
-  // navigator.clipboard needs a secure context. A plain-http tailnet address
-  // (crit --host 100.x.y.z) is not one, so fall back to execCommand there,
-  // and also when the clipboard API refuses (permission, unfocused page).
-  function copyText(text) {
-    if (navigator.clipboard && window.isSecureContext) {
-      return navigator.clipboard.writeText(text).catch(function() { copyWithTextarea(text); });
-    }
-    return new Promise(function(resolve) {
-      copyWithTextarea(text);
-      resolve();
-    });
-  }
+  // Falls back to execCommand on plain-http hosts (see crit-shared.js).
+  const copyText = window.crit.shared.copyText;
 
   function setCommentLinkButtonState(btn, copied) {
     const label = copied ? 'Link copied' : 'Copy link to comment';
@@ -1460,7 +1432,7 @@
       branchCopyBtn.innerHTML = ICON_COPY_PATH;
       branchCopyBtn.addEventListener('click', function() {
         const originalLabel = branchCopyBtn.getAttribute('aria-label');
-        navigator.clipboard.writeText(session.branch).then(function() {
+        copyText(session.branch).then(function() {
           branchCopyBtn.innerHTML = ICON_COPY_PATH_CHECK;
           branchCopyBtn.setAttribute('aria-label', 'Copied!');
           setTimeout(function() { branchCopyBtn.innerHTML = ICON_COPY_PATH; branchCopyBtn.setAttribute('aria-label', originalLabel); }, 1500);
@@ -1485,13 +1457,21 @@
       headerCopyBtn.addEventListener('click', function() {
         const originalLabel = headerCopyBtn.getAttribute('aria-label');
         const abs = session.cwd ? session.cwd + '/' + session.files[0].path : session.files[0].path;
-        navigator.clipboard.writeText(abs).then(function() {
+        copyText(abs).then(function() {
           headerCopyBtn.innerHTML = ICON_COPY_PATH_CHECK;
           headerCopyBtn.setAttribute('aria-label', 'Copied!');
           setTimeout(function() { headerCopyBtn.innerHTML = ICON_COPY_PATH; headerCopyBtn.setAttribute('aria-label', originalLabel); }, 1500);
         }).catch(function() { /* best-effort */ });
       });
       document.getElementById('branchContext').appendChild(headerCopyBtn);
+    }
+    // Repo name in front of the branch (or file) so reviews of same-named
+    // branches in different repos can be told apart (#1251).
+    if (session.repo_name) {
+      const repoNameEl = document.getElementById('repoName');
+      repoNameEl.textContent = session.repo_name;
+      repoNameEl.title = session.cwd || session.repo_name;
+      repoNameEl.hidden = false;
     }
 
     // PR overview panel toggle
@@ -1560,9 +1540,14 @@
     }
 
     updateHeaderRound();
-    setDocumentTitle(session.mode === 'git'
-      ? 'Crit — ' + (session.branch || 'review')
-      : 'Crit — ' + (session.files || []).map(f => f.path).join(', '));
+    setDocumentTitle(window.crit.formatReviewTitle({
+      title: session.title,
+      git: session.mode === 'git',
+      repoName: session.repo_name,
+      label: session.mode === 'git'
+        ? session.branch
+        : (session.files || []).map(f => f.path).join(', '),
+    }));
 
     files = await loadAllFileData(session.files || [], currentFileDataScope());
     hiddenUnresolved = session.hidden_unresolved || 0;
@@ -3941,7 +3926,7 @@
         e.stopPropagation();
         const originalLabel = copyPathBtn.getAttribute('aria-label');
         const abs = session.cwd ? session.cwd + '/' + filePath : filePath;
-        navigator.clipboard.writeText(abs).then(function() {
+        copyText(abs).then(function() {
           copyPathBtn.innerHTML = ICON_COPY_PATH_CHECK;
           copyPathBtn.setAttribute('aria-label', 'Copied!');
           setTimeout(function() { copyPathBtn.innerHTML = ICON_COPY_PATH; copyPathBtn.setAttribute('aria-label', originalLabel); }, 1500);
@@ -5092,11 +5077,31 @@
     toClose.forEach(function(f) { cancelComment(f); });
   }
 
+  // Returns the snapshot used by new-side line comments in file and plan reviews.
+  function commentFileHash(filePath, side) {
+    if (!session || side === 'old' || (session.mode !== 'files' && session.mode !== 'plan')) return '';
+    const file = getFileByPath(filePath);
+    return file ? file.fileHash : '';
+  }
+
   function openForm(newForm) {
     rememberKeyboardFocusFromForm(newForm);
+    if (!newForm.editingId && newForm.fileHash === undefined) {
+      newForm.fileHash = commentFileHash(newForm.filePath, newForm.side);
+    }
     const fk = formKey(newForm);
     const existing = activeForms.find(function(f) { return f.formKey === fk; });
     if (existing) {
+      // Selecting the same lines again after the file changed targets the
+      // lines as shown now, so the open form takes the current snapshot.
+      // Without this, a form (or restored draft) on a stale snapshot is
+      // rejected on every submit.
+      const current = commentFileHash(newForm.filePath, newForm.side);
+      if (!existing.editingId && existing.fileHash && current && existing.fileHash !== current) {
+        existing.fileHash = current;
+        const ta = formTextarea(existing.formKey);
+        if (ta && ta.value.trim()) saveDraft(ta.value, existing);
+      }
       activeFilePath = newForm.filePath;
       selectionStart = newForm.startLine;
       selectionEnd = newForm.endLine;
@@ -5730,7 +5735,6 @@
   async function submitComment(body, formObj) {
     if (!body.trim() || !formObj) return null;
     rememberKeyboardFocusFromForm(formObj);
-    clearDraft(formObj);
     let created;
     const filePath = formObj.filePath;
     const file = getFileByPath(filePath);
@@ -5757,6 +5761,7 @@
         } else {
           payload.start_line = formObj.startLine;
           payload.end_line = formObj.endLine;
+          if (formObj.fileHash) payload.file_hash = formObj.fileHash;
         }
         if (formObj.quote) payload.quote = formObj.quote;
         if (formObj.quoteOffset !== null && formObj.quoteOffset !== undefined) payload.quote_offset = formObj.quoteOffset;
@@ -5767,6 +5772,13 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
+        if (res.status === 409 && formObj.fileHash) {
+          if (file.fileHash === formObj.fileHash) showFilesChangedToast();
+          // A pinned-template submit has no form or draft, so there is no text to keep.
+          const keepsText = !String(formObj.formKey || '').startsWith('pinned:');
+          window.crit.shared.showToast('This file changed after you selected these lines. Reload the file if needed, then select the lines again.' + (keepsText ? ' Your text is kept.' : ''), { kind: 'error' });
+          return null;
+        }
         if (!res.ok) throw new Error('Server returned ' + res.status);
         const newComment = await res.json();
         file.comments.push(newComment);
@@ -5775,9 +5787,11 @@
       }
     } catch (err) {
       console.error('Error saving comment:', err);
+      window.crit.shared.showToast('Could not save the comment. Try again.', { kind: 'error' });
       return null;
     }
 
+    clearDraft(formObj);
     removeForm(formObj.formKey);
     if (getFormsForFile(filePath).length === 0) {
       if (activeFilePath === filePath) {
@@ -5837,6 +5851,7 @@
       afterBlockIndex: formObj.afterBlockIndex,
       editingId: formObj.editingId,
       side: formObj.side || '',
+      fileHash: formObj.fileHash,
       scope: formObj.scope || '',
       body: body,
       savedAt: Date.now()
@@ -5852,6 +5867,7 @@
       afterBlockIndex: formObj.afterBlockIndex,
       editingId: formObj.editingId,
       side: formObj.side || '',
+      fileHash: formObj.fileHash,
       scope: formObj.scope || '',
       body: body,
       savedAt: Date.now()
@@ -5915,6 +5931,7 @@
           endLine: draft.endLine,
           editingId: draft.editingId,
           side: draft.side || '',
+          fileHash: draft.fileHash || '',
           scope: draft.scope || '',
           draftBody: draft.body || ''
         };
@@ -5970,11 +5987,8 @@
   function buildCommentEnv(comment, filePath) {
     const env = {};
     const file = getFileByPath(filePath);
-    if (file && file.content && comment.start_line && comment.end_line && !comment.side) {
-      env.originalLines = comment.quote
-        ? comment.quote.split('\n')
-        : file.content.split('\n').slice(comment.start_line - 1, comment.end_line);
-    }
+    const originalLines = window.crit.commentCardHelpers.suggestionOriginalLines(comment, file && file.content);
+    if (originalLines) env.originalLines = originalLines;
     return env;
   }
 
@@ -6077,7 +6091,7 @@
         const replyAuthorBadge = document.createElement('span');
         replyAuthorBadge.className = 'comment-author-badge author-color-' + authorColorIndex(reply.author);
         replyAuthorBadge.textContent = '@' + reply.author;
-        replyMeta.appendChild(replyAuthorBadge);
+        window.crit.commentCard.appendAuthor(replyMeta, reply, replyAuthorBadge, '@');
       }
       const replyTime = document.createElement('span');
       replyTime.className = 'reply-time';
@@ -7126,7 +7140,6 @@
       showLineRef: true,
       showReplyInput: true,
     });
-    linkLineRefToQuote(parts.card, comment, filePath);
 
     const unresolveBtn = document.createElement('button');
     unresolveBtn.className = 'resolve-btn resolve-btn--active';
@@ -7169,7 +7182,7 @@
     if (uiState === 'reviewing') {
       const openTotal = unresolved + hiddenUnresolved;
       const finishBtn = document.getElementById('finishBtn');
-      finishBtn.textContent = openTotal === 0 ? 'Approve' : 'Finish Review';
+      window.crit.response.setFinishButton(finishBtn, { pending: openTotal });
       window.crit.shared.lockFinishBtnIfStopped(finishBtn);
     }
   }
@@ -7669,17 +7682,13 @@
         }
         unresolvedComments += reviewComments.filter(function(c) { return !c.resolved; }).length;
         unresolvedComments += hiddenUnresolved;
-        finishBtn.textContent = unresolvedComments === 0 ? 'Approve' : 'Finish Review';
-        finishBtn.disabled = false;
-        finishBtn.classList.add('btn-primary');
+        window.crit.response.setFinishButton(finishBtn, { pending: unresolvedComments });
         document.getElementById('waitingEdits').textContent = '';
         waitingOverlay.classList.remove('active');
         window.crit.shared.lockFinishBtnIfStopped(finishBtn);
         break;
       case 'waiting':
-        finishBtn.textContent = 'Waiting...';
-        finishBtn.disabled = true;
-        finishBtn.classList.remove('btn-primary');
+        window.crit.response.setFinishButton(finishBtn, { waiting: true });
         window.crit.shared.lockFinishBtnIfStopped(finishBtn);
         document.getElementById('waitingEdits').textContent = '';
         document.getElementById('promptCopyRow').style.display = '';
@@ -7707,17 +7716,27 @@
   // The DOM/clipboard/animation logic lives in crit.shared.runFinishReview;
   // this thin wrapper preserves the app.js-specific waitingNotApproved flag
   // and uiState transition (live-mode wires its own state machine).
-  async function doFinishReview() {
-    return await window.crit.shared.runFinishReview({
+  // response is the Finish dialog's {state, body}; omitted by the one-click
+  // Finish button, which leaves the state to the server.
+  async function doFinishReview(response) {
+    return await window.crit.shared.runFinishReview(Object.assign({
       dedup: finishDedup,
+      response: response,
       checkConsent: function () { return promptChecks.confirmTrust(); },
-      onApproved: function () { waitingNotApproved = false; setUIState('waiting'); },
-      onWaiting: function () { waitingNotApproved = true; setUIState('waiting'); },
       onError: function (err) {
         console.error('Error finishing review:', err);
-        showMiniToast('Failed to finish review');
+        if (!err || !err.shownInDialog) showMiniToast('Failed to finish review');
       },
-    });
+    }, finishResultHandlers()));
+  }
+
+  // finishResultHandlers move the page to the waiting state once a finish
+  // result is shown, whether it came from this page or from crit-web.
+  function finishResultHandlers() {
+    return {
+      onApproved: function () { waitingNotApproved = false; setUIState('waiting'); refreshResponseHistory(); },
+      onWaiting: function () { waitingNotApproved = true; setUIState('waiting'); refreshResponseHistory(); },
+    };
   }
 
   async function resolveAllAndFinish() {
@@ -7806,6 +7825,31 @@
     setUIState('reviewing');
   });
 
+  // ===== Finish dialog and response history =====
+  // The dialog picks Comment / Approve / Request changes plus a summary; the
+  // one-click Finish button above keeps the old inferred behaviour.
+  function countUnresolvedComments() {
+    let n = hiddenUnresolved;
+    for (let fi = 0; fi < files.length; fi++) {
+      for (const c of files[fi].comments || []) if (!c.resolved) n++;
+    }
+    for (const c of reviewComments) if (!c.resolved) n++;
+    return n;
+  }
+
+  function refreshResponseHistory() {
+    return window.crit.response.loadHistory(document.getElementById('responseHistory'));
+  }
+
+  window.crit.response.init({
+    getUnresolvedCount: countUnresolvedComments,
+    onSubmit: function (response) {
+      if (uiState !== 'reviewing') return;
+      doFinishReview(response);
+    },
+  });
+  refreshResponseHistory();
+
   // The backdrop opens where Finish Review was, so the rest of a double or
   // triple click lands on it. Ignore backdrop clicks for a moment after the
   // dialog opens; a later click still goes back to editing.
@@ -7816,7 +7860,7 @@
   document.getElementById('waitingClipboard').addEventListener('click', async function() {
     const prompt = document.getElementById('waitingPrompt').textContent;
     try {
-      await navigator.clipboard.writeText(prompt);
+      await copyText(prompt);
       const el = document.getElementById('waitingClipboard');
       const label = el.querySelector('.copy-label');
       label.textContent = 'Copied';
@@ -7908,6 +7952,8 @@
       } catch {}
       },
       'comments-changed': async function() {
+      // A pull can bring crit-web responses along with comments.
+      refreshResponseHistory();
       try {
         // Only re-fetch comments data, not file content or diffs (those only
         // change on file-changed events), in one request for all files.
@@ -8047,6 +8093,15 @@
       conn.close();
       showDisconnected();
       },
+      // A response submitted on crit-web finished the round (the daemon
+      // polls it while the agent waits). A local Finish shows its own
+      // result, so only a web response is shown here.
+      'finish': function(event) {
+        let payload;
+        try { payload = JSON.parse(event && event.content); } catch { return; }
+        if (!payload || !payload.response || payload.response.origin !== 'web') return;
+        window.crit.shared.showFinishResult(payload, finishResultHandlers());
+      },
     }, {
       onError: function() {
         sseErrorCount++;
@@ -8083,6 +8138,8 @@
     renderCommentsPanel();
     updateCommentCount();
     updateTreeCommentBadges();
+    // A pull also brings crit-web responses.
+    refreshResponseHistory();
   }
 
   // Announce copy action to screen readers via live region. Used by the
@@ -8444,7 +8501,7 @@
     const url = anchor.href;
     history.replaceState(null, '', hash);
     scrollToHashHeading();
-    navigator.clipboard.writeText(url).then(function() {
+    copyText(url).then(function() {
       anchor.classList.add('heading-anchor-copied');
       setTimeout(function() { anchor.classList.remove('heading-anchor-copied'); }, 1500);
     }).catch(function() { return; });
@@ -9031,7 +9088,7 @@
       sha.title = 'Copy full SHA';
       sha.setAttribute('aria-label', 'Copy commit SHA ' + c.sha);
       sha.addEventListener('click', function() {
-        navigator.clipboard.writeText(c.sha).then(function() {
+        copyText(c.sha).then(function() {
           sha.textContent = 'Copied';
           setTimeout(function() { sha.textContent = c.short_sha; }, 1200);
         }).catch(function() { sha.textContent = c.short_sha; });
@@ -10439,6 +10496,7 @@
         form: {
           filePath: sel.filePath, afterBlockIndex: null, startLine: sel.startLine, endLine: sel.endLine,
           editingId: null, side: sel.side || undefined, quote: sel.quote, quoteOffset: sel.quoteOffset,
+          fileHash: commentFileHash(sel.filePath, sel.side),
         },
       };
     }
@@ -10533,6 +10591,7 @@
         startLine: range.startLine,
         endLine: range.endLine,
         editingId: null,
+        fileHash: commentFileHash(range.filePath),
         quote: quote,
         quoteOffset: quoteOffset
       },
@@ -10566,9 +10625,8 @@
   // A pinned template comments the resolved selection in one click, as `c`
   // then typing the template would. The key is the comment's own, so no open
   // form or draft is touched.
-  async function submitPinnedTemplate(form, text) {
-    const created = await submitComment(text, Object.assign({}, form, { formKey: 'pinned:' + Date.now() }));
-    if (!created) window.crit.shared.showToast('Could not save the comment. Try again.', { kind: 'error' });
+  function submitPinnedTemplate(form, text) {
+    return submitComment(text, Object.assign({}, form, { formKey: 'pinned:' + Date.now() }));
   }
 
   // A template's own shortcut comments the current selection with it, mouse
@@ -11969,7 +12027,7 @@
         e.stopPropagation();
         const originalLabel = copyPathBtn.getAttribute('aria-label');
         const abs = session.cwd ? session.cwd + '/' + filePath : filePath;
-        navigator.clipboard.writeText(abs).then(function() {
+        copyText(abs).then(function() {
           copyPathBtn.innerHTML = ICON_COPY_PATH_CHECK;
           copyPathBtn.setAttribute('aria-label', 'Copied!');
           setTimeout(function() { copyPathBtn.innerHTML = ICON_COPY_PATH; copyPathBtn.setAttribute('aria-label', originalLabel); }, 1500);

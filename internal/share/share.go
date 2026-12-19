@@ -19,6 +19,7 @@ import (
 
 	"github.com/tomasz-tomczyk/crit/internal/config"
 	"github.com/tomasz-tomczyk/crit/internal/focus"
+	"github.com/tomasz-tomczyk/crit/internal/review"
 	"github.com/tomasz-tomczyk/crit/internal/session"
 )
 
@@ -70,10 +71,10 @@ func ShareScope(paths []string) string {
 }
 
 // computeShareHash returns a short stable hash of the current share state:
-// file contents (for change detection) and comment resolution states.
-// If the hash equals LastShareHash in the review file, nothing has changed since
-// the last push and no new round is needed.
-func computeShareHash(files []ShareFile, comments []ShareComment) string {
+// file contents (for change detection), comment resolution states and the
+// local responses. If the hash equals LastShareHash in the review file,
+// nothing has changed since the last push and no new round is needed.
+func computeShareHash(files []ShareFile, comments []ShareComment, responses []session.Response) string {
 	sorted := make([]ShareFile, len(files))
 	copy(sorted, files)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Path < sorted[j].Path })
@@ -89,7 +90,70 @@ func computeShareHash(files []ShareFile, comments []ShareComment) string {
 	for _, c := range sortedC {
 		fmt.Fprintf(h, "comment:%s:%v\n", c.ExternalID, c.Resolved)
 	}
+	// Responses are append-only and keep their order, so no sort is needed.
+	// Without any, the hash is the same as before responses existed, so an
+	// upgrade alone does not trigger a re-share.
+	for _, r := range ShareResponses(responses) {
+		fmt.Fprintf(h, "response:%s:%s\n", r.ExternalID, r.State)
+	}
 	return hex.EncodeToString(h.Sum(nil)[:8])
+}
+
+// ShareResponse is one local response in a share or upsert payload.
+// ExternalID is the local response id, so crit-web can upsert it by
+// [review_id, external_id] and a re-share does not duplicate it.
+// CommentExternalIDs are the local ids of the comments it grouped, which are
+// also those comments' external_id in the same payload.
+type ShareResponse struct {
+	ExternalID         string   `json:"external_id"`
+	ReviewRound        int      `json:"review_round"`
+	State              string   `json:"state"`
+	Body               string   `json:"body,omitempty"`
+	Author             string   `json:"author_display_name,omitempty"`
+	SubmittedAt        string   `json:"submitted_at"`
+	CommentExternalIDs []string `json:"comment_external_ids,omitempty"`
+}
+
+// ShareResponses converts the review file's responses to their wire form.
+// Only local responses are sent: a web response came from crit-web and is
+// already there.
+func ShareResponses(responses []session.Response) []ShareResponse {
+	var out []ShareResponse
+	for _, r := range responses {
+		if r.Origin == session.ResponseOriginWeb {
+			continue
+		}
+		out = append(out, ShareResponse{
+			ExternalID:         r.ID,
+			ReviewRound:        r.ReviewRound,
+			State:              r.State,
+			Body:               r.Body,
+			Author:             r.Author,
+			SubmittedAt:        r.SubmittedAt,
+			CommentExternalIDs: r.CommentIDs,
+		})
+	}
+	return out
+}
+
+// AddResponses sets the optional top-level "responses" key of a share or
+// upsert payload. It is left out when there are none, so the payload stays
+// what older crit-web servers have always received; servers that do not know
+// the key ignore it.
+func AddResponses(payload map[string]any, responses []session.Response) {
+	if wire := ShareResponses(responses); len(wire) > 0 {
+		payload["responses"] = wire
+	}
+}
+
+// LoadResponses returns the responses stored in the review file at critPath,
+// or nil when it cannot be read.
+func LoadResponses(critPath string) []session.Response {
+	cj, err := review.LoadCritJSON(critPath)
+	if err != nil {
+		return nil
+	}
+	return cj.Responses
 }
 
 // ShareFile is an alias for session.ShareFile.
@@ -109,6 +173,9 @@ type ShareReply struct {
 	UserID     string `json:"user_id,omitempty"`
 	ExternalID string `json:"external_id,omitempty"`
 	GitHubID   int64  `json:"github_id,omitempty"`
+	// WebID is crit-web's id for a reply that came from crit-web (see
+	// ShareComment.WebID).
+	WebID string `json:"web_id,omitempty"`
 }
 
 // ShareComment represents a comment to include in the shared review.
@@ -139,6 +206,11 @@ type ShareComment struct {
 	Resolved    bool               `json:"resolved,omitempty"`
 	GitHubID    int64              `json:"github_id,omitempty"`
 	DOMAnchor   *session.DOMAnchor `json:"dom_anchor,omitempty"`
+	// WebID is crit-web's id for a comment that came from crit-web. Its
+	// external_id is crit's local id, which crit-web never stored, so a
+	// re-share names the stored comment by this id and crit-web can keep its
+	// author and response. Older crit-web ignores the key.
+	WebID string `json:"web_id,omitempty"`
 }
 
 // shareFileEntries serializes ShareFile values into the JSON-friendly maps
@@ -168,8 +240,11 @@ func shareFileEntries(files []ShareFile) []map[string]any {
 	return entries
 }
 
-// buildSharePayload constructs the JSON payload for POST /api/reviews.
-func BuildSharePayload(files []ShareFile, comments []ShareComment, reviewRound int, cliArgs []string, org, visibility, reviewType string) map[string]any {
+// BuildSharePayload constructs the JSON payload for POST /api/reviews.
+// repoName is the repository name crit shows in its header
+// (session.SessionInfo.RepoName); it is sent as the top-level "repo_name" key
+// and left out when empty (plan sessions, outside a repository).
+func BuildSharePayload(files []ShareFile, comments []ShareComment, reviewRound int, cliArgs []string, org, visibility, reviewType, repoName string) map[string]any {
 	fileList := shareFileEntries(files)
 	if comments == nil {
 		comments = []ShareComment{}
@@ -191,11 +266,13 @@ func BuildSharePayload(files []ShareFile, comments []ShareComment, reviewRound i
 	if reviewType != "" {
 		payload["review_type"] = reviewType
 	}
+	addRepoName(payload, repoName)
 	return payload
 }
 
 // BuildUpsertPayload constructs the JSON payload for PUT /api/reviews/:token.
-func BuildUpsertPayload(files []ShareFile, comments []ShareComment, deleteToken string, reviewRound int, cliArgs []string) map[string]any {
+// repoName is sent as in BuildSharePayload.
+func BuildUpsertPayload(files []ShareFile, comments []ShareComment, deleteToken string, reviewRound int, cliArgs []string, repoName string) map[string]any {
 	fileList := shareFileEntries(files)
 	if comments == nil {
 		comments = []ShareComment{}
@@ -209,7 +286,15 @@ func BuildUpsertPayload(files []ShareFile, comments []ShareComment, deleteToken 
 	if len(cliArgs) > 0 {
 		payload["cli_args"] = cliArgs
 	}
+	addRepoName(payload, repoName)
 	return payload
+}
+
+// addRepoName sets the optional top-level "repo_name" key.
+func addRepoName(payload map[string]any, repoName string) {
+	if repoName != "" {
+		payload["repo_name"] = repoName
+	}
 }
 
 // ShareReviewFilesResult is the outcome of a fresh share upload.
@@ -285,22 +370,22 @@ func remapPreviewCommentFiles(comments []ShareComment, entryPath string) {
 // shareReviewFiles loads comments + cli_args from the review file at critPath
 // and POSTs the files to crit-web. Used by both the CLI (`crit share`) and the
 // server's POST /api/share endpoint so payload wiring stays in one place.
-func ShareReviewFiles(critPath string, files []ShareFile, filePaths []string, svcURL, authToken, fallbackAuthor, org, visibility, reviewType string) (ShareReviewFilesResult, error) {
+func ShareReviewFiles(critPath string, files []ShareFile, filePaths []string, svcURL, authToken, fallbackAuthor, org, visibility, reviewType, repoName string) (ShareReviewFilesResult, error) {
 	return ShareReviewFilesWithCLIArgs(
 		critPath, files, filePaths, svcURL, authToken, fallbackAuthor,
-		LoadCliArgsFromReviewFile(critPath), org, visibility, reviewType,
+		LoadCliArgsFromReviewFile(critPath), org, visibility, reviewType, repoName,
 	)
 }
 
 // ShareReviewFilesWithCLIArgs is ShareReviewFiles with caller-supplied CLI
 // metadata. Server-backed sessions use it so a first share can preserve the
 // live session arguments before review.json has been written.
-func ShareReviewFilesWithCLIArgs(critPath string, files []ShareFile, filePaths []string, svcURL, authToken, fallbackAuthor string, cliArgs []string, org, visibility, reviewType string) (ShareReviewFilesResult, error) {
+func ShareReviewFilesWithCLIArgs(critPath string, files []ShareFile, filePaths []string, svcURL, authToken, fallbackAuthor string, cliArgs []string, org, visibility, reviewType, repoName string) (ShareReviewFilesResult, error) {
 	// For a preview, filePaths are the session's on-disk paths, which is where
 	// the comments are stored.
 	comments, reviewRound := LoadShareComments(critPath, files, filePaths, filePaths, fallbackAuthor, reviewType)
 
-	url, deleteToken, err := shareFilesToWeb(files, comments, svcURL, reviewRound, authToken, cliArgs, org, visibility, reviewType)
+	url, deleteToken, err := shareFilesToWeb(files, comments, LoadResponses(critPath), svcURL, reviewRound, authToken, cliArgs, org, visibility, reviewType, repoName)
 	if err != nil {
 		return ShareReviewFilesResult{}, err
 	}
@@ -313,8 +398,9 @@ func ShareReviewFilesWithCLIArgs(critPath string, files []ShareFile, filePaths [
 }
 
 // shareFilesToWeb uploads files to a crit-web instance and returns the share URL and delete token.
-func shareFilesToWeb(files []ShareFile, comments []ShareComment, shareURL string, reviewRound int, authToken string, cliArgs []string, org, visibility, reviewType string) (string, string, error) {
-	payload := BuildSharePayload(files, comments, reviewRound, cliArgs, org, visibility, reviewType)
+func shareFilesToWeb(files []ShareFile, comments []ShareComment, responses []session.Response, shareURL string, reviewRound int, authToken string, cliArgs []string, org, visibility, reviewType, repoName string) (string, string, error) {
+	payload := BuildSharePayload(files, comments, reviewRound, cliArgs, org, visibility, reviewType, repoName)
+	AddResponses(payload, responses)
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return "", "", fmt.Errorf("marshaling payload: %w", err)
@@ -500,6 +586,7 @@ func commentToShareComment(c session.Comment, filePath, scope, fallbackAuthor, c
 		GitHubID:    c.GitHubID,
 		DOMAnchor:   c.DOMAnchor,
 		QuoteOffset: c.QuoteOffset,
+		WebID:       c.WebID,
 	}
 	if includeResolved {
 		sc.Resolved = c.Resolved
@@ -520,6 +607,7 @@ func commentToShareComment(c session.Comment, filePath, scope, fallbackAuthor, c
 			Author:   ra,
 			UserID:   r.UserID,
 			GitHubID: r.GitHubID,
+			WebID:    r.WebID,
 		}
 		if setExternalID {
 			sr.ExternalID = r.ID
@@ -578,9 +666,12 @@ func loadCommentsFromCritJSON(critPath string, filePaths []string, includeResolv
 
 // WebReply is the shape of a reply nested inside a WebComment.
 type WebReply struct {
+	// ID is crit-web's id for the reply.
+	ID                string `json:"id,omitempty"`
 	Body              string `json:"body"`
 	AuthorDisplayName string `json:"author_display_name"`
 	UserID            string `json:"user_id"`
+	AuthorType        string `json:"author_type,omitempty"`
 }
 
 // WebComment is the shape of a comment returned by GET /api/reviews/:token/comments.
@@ -589,6 +680,8 @@ type WebReply struct {
 // is the verified user id, set when the comment was authored by a logged-in
 // user (either CLI with bearer token or LiveView while signed in).
 type WebComment struct {
+	// ID is crit-web's id for the comment.
+	ID                string             `json:"id,omitempty"`
 	Body              string             `json:"body"`
 	FilePath          string             `json:"file_path"`
 	StartLine         int                `json:"start_line"`
@@ -600,6 +693,7 @@ type WebComment struct {
 	AuthorDisplayName string             `json:"author_display_name"`
 	AuthorIdentity    string             `json:"author_identity"`
 	UserID            string             `json:"user_id"`
+	AuthorType        string             `json:"author_type,omitempty"`
 	Quote             string             `json:"quote"`
 	QuoteOffset       *int               `json:"quote_offset,omitempty"`
 	Scope             string             `json:"scope"`
@@ -607,32 +701,46 @@ type WebComment struct {
 	DOMAnchor         *session.DOMAnchor `json:"dom_anchor,omitempty"`
 	Anchor            string             `json:"anchor,omitempty"`
 	Drifted           bool               `json:"drifted,omitempty"`
+	// Pending marks a draft: a comment its author has not submitted with a
+	// response yet. Pulls skip drafts.
+	Pending bool `json:"pending,omitempty"`
+	// ResponseID is the crit-web response that submitted the comment.
+	ResponseID string `json:"response_id,omitempty"`
 }
 
 // buildLocalFingerprintIndex returns both the fingerprint set and a map from
 // fingerprint to local comment ID. The ID map lets callers look up the local
 // comment when a web comment matches by fingerprint (so replies can be merged
-// instead of dropped).
+// instead of dropped). It also maps webIDKey(c.WebID) to the local ID for
+// comments pulled from crit-web.
 func buildLocalFingerprintIndex(cj session.CritJSON) (map[string]bool, map[string]string) {
 	fps := make(map[string]bool)
 	ids := make(map[string]string)
+	add := func(key string, c session.Comment) {
+		fps[key] = true
+		if c.ID == "" {
+			return
+		}
+		ids[key] = c.ID
+		if c.WebID != "" {
+			ids[webIDKey(c.WebID)] = c.ID
+		}
+	}
 	for path, f := range cj.Files {
 		for _, c := range f.Comments {
-			key := fmt.Sprintf("%s|%s|%d|%d", c.Body, path, c.StartLine, c.EndLine)
-			fps[key] = true
-			if c.ID != "" {
-				ids[key] = c.ID
-			}
+			add(fmt.Sprintf("%s|%s|%d|%d", c.Body, path, c.StartLine, c.EndLine), c)
 		}
 	}
 	for _, c := range cj.ReviewComments {
-		key := c.Body + "||0|0"
-		fps[key] = true
-		if c.ID != "" {
-			ids[key] = c.ID
-		}
+		add(c.Body+"||0|0", c)
 	}
 	return fps, ids
+}
+
+// webIDKey is the localFingerprintIDs key for a comment's crit-web id. The
+// NUL byte keeps it apart from body fingerprint keys.
+func webIDKey(webID string) string {
+	return "web_id\x00" + webID
 }
 
 // fetchWebCommentsResult holds both new comments and reply updates for existing ones.
@@ -640,6 +748,7 @@ type fetchWebCommentsResult struct {
 	NewComments  []WebComment
 	ReplyUpdates map[string][]WebReply      // external_id -> replies from web
 	Placements   map[string]session.Comment // local comment ID -> carried line, anchor, drifted
+	Responses    []WebResponse              // responses the review file does not have yet
 }
 
 // fetchWebComments fetches all comments from crit-web, returning new comments
@@ -659,7 +768,20 @@ func fetchWebComments(shareURL string, localIDs map[string]bool, localFingerprin
 func fetchWebCommentsForReview(shareURL, shareBaseURL string, cj session.CritJSON, authToken string) (fetchWebCommentsResult, error) {
 	localIDs := buildLocalIDSet(cj)
 	localFingerprints, localFingerprintIDs := buildLocalFingerprintIndex(cj)
-	return fetchWebCommentsFromTarget(shareURL, shareBaseURL, localIDs, localFingerprints, localFingerprintIDs, authToken, localCommentsByID(cj))
+	result, err := fetchWebCommentsFromTarget(shareURL, shareBaseURL, localIDs, localFingerprints, localFingerprintIDs, authToken, localCommentsByID(cj))
+	if err != nil {
+		return result, err
+	}
+	responses, err := fetchWebResponses(shareURL, shareBaseURL, authToken)
+	if errors.Is(err, ErrShareUnauthorized) {
+		return result, err
+	}
+	if err != nil {
+		// Comments still merge; the responses come with the next pull.
+		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+	}
+	result.Responses = newWebResponses(cj, responses)
+	return result, nil
 }
 
 func fetchWebCommentsFromTarget(shareURL, shareBaseURL string, localIDs map[string]bool, localFingerprints map[string]bool, localFingerprintIDs map[string]string, authToken string, locals map[string]session.Comment) (fetchWebCommentsResult, error) {
@@ -709,6 +831,9 @@ func fetchWebCommentsFromTarget(shareURL, shareBaseURL string, localIDs map[stri
 	}
 
 	for _, wc := range all {
+		if wc.Pending {
+			continue
+		}
 		if dropDuplicateWebComment(wc, localIDs, localFingerprints, localFingerprintIDs, result.ReplyUpdates) {
 			if updated, ok := carriedPlacement(wc, locals); ok {
 				result.Placements[wc.ExternalID] = updated
@@ -801,6 +926,14 @@ func dropDuplicateWebComment(
 		}
 		return true
 	}
+	// A comment pulled before keeps its crit-web id, and crit-web keeps the
+	// row when a re-share names it by web_id, so its external_id stays empty.
+	if localID, ok := localFingerprintIDs[webIDKey(wc.ID)]; ok && wc.ID != "" {
+		if len(wc.Replies) > 0 {
+			updates[localID] = wc.Replies
+		}
+		return true
+	}
 	if wc.ExternalID != "" {
 		return false
 	}
@@ -826,10 +959,10 @@ type upsertResult struct {
 
 // upsertShareToWeb pushes an updated review to crit-web via PUT.
 // If the content hash matches LastShareHash (no changes), returns without calling PUT.
-func upsertShareToWeb(cfg session.CritJSON, files []ShareFile, comments []ShareComment, authToken string) (upsertResult, error) {
+func upsertShareToWeb(cfg session.CritJSON, files []ShareFile, comments []ShareComment, authToken, repoName string) (upsertResult, error) {
 	result := upsertResult{URL: cfg.ShareURL, ReviewRound: cfg.ReviewRound}
 
-	currentHash := computeShareHash(files, comments)
+	currentHash := computeShareHash(files, comments, cfg.Responses)
 	if currentHash == cfg.LastShareHash {
 		return result, nil // nothing changed
 	}
@@ -848,7 +981,8 @@ func upsertShareToWeb(cfg session.CritJSON, files []ShareFile, comments []ShareC
 	}
 	apiURL := strings.TrimRight(baseURL, "/") + "/api/reviews/" + token
 
-	payload := BuildUpsertPayload(files, comments, cfg.DeleteToken, cfg.ReviewRound, cfg.CliArgs)
+	payload := BuildUpsertPayload(files, comments, cfg.DeleteToken, cfg.ReviewRound, cfg.CliArgs, repoName)
+	AddResponses(payload, cfg.Responses)
 
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -931,6 +1065,9 @@ func DedupWebComments(cj session.CritJSON, incoming []WebComment) ([]WebComment,
 
 	var newComments []WebComment
 	for _, wc := range incoming {
+		if wc.Pending {
+			continue
+		}
 		if dropDuplicateWebComment(wc, localIDs, localFingerprints, localFingerprintIDs, replyUpdates) {
 			continue
 		}
@@ -1052,10 +1189,12 @@ func mergeWebCommentsInto(cj *session.CritJSON, newComments []WebComment, replyU
 		var replies []session.Reply
 		for _, wr := range wc.Replies {
 			replies = append(replies, session.Reply{
-				ID:     session.RandomReplyID(),
-				Body:   wr.Body,
-				Author: wr.AuthorDisplayName,
-				UserID: wr.UserID,
+				ID:         session.RandomReplyID(),
+				Body:       wr.Body,
+				Author:     wr.AuthorDisplayName,
+				UserID:     wr.UserID,
+				AuthorType: wr.AuthorType,
+				WebID:      wr.ID,
 			})
 		}
 		c := session.StampWithFocus(session.Comment{
@@ -1069,6 +1208,8 @@ func mergeWebCommentsInto(cj *session.CritJSON, newComments []WebComment, replyU
 			Drifted:       wc.Drifted,
 			Author:        wc.AuthorDisplayName,
 			UserID:        wc.UserID,
+			AuthorType:    wc.AuthorType,
+			WebID:         wc.ID,
 			Scope:         wc.Scope,
 			ReviewRound:   wc.ReviewRound,
 			Resolved:      wc.Resolved,
@@ -1148,11 +1289,12 @@ func mergeFetchedCommentsFor(critPath string, fetched fetchWebCommentsResult, da
 	return updateReviewFile(critPath, func(cj *session.CritJSON) {
 		mergeWebCommentsInto(cj, fetched.NewComments, fetched.ReplyUpdates, daemonFocus)
 		applyWebCommentPlacements(cj, fetched.Placements)
+		session.MergeResponsesInto(cj, WebResponsesToLocal(*cj, fetched.Responses))
 	})
 }
 
 func fetchHasUpdates(fetched fetchWebCommentsResult) bool {
-	return len(fetched.NewComments) > 0 || len(fetched.ReplyUpdates) > 0 || len(fetched.Placements) > 0
+	return len(fetched.NewComments) > 0 || len(fetched.ReplyUpdates) > 0 || len(fetched.Placements) > 0 || len(fetched.Responses) > 0
 }
 
 // mergeRepliesIntoComment merges web replies into a comment, deduplicating by body.
@@ -1166,10 +1308,12 @@ func mergeRepliesIntoComment(c session.Comment, webReplies []WebReply) session.C
 			continue
 		}
 		c.Replies = append(c.Replies, session.Reply{
-			ID:     session.RandomReplyID(),
-			Body:   wr.Body,
-			Author: wr.AuthorDisplayName,
-			UserID: wr.UserID,
+			ID:         session.RandomReplyID(),
+			Body:       wr.Body,
+			Author:     wr.AuthorDisplayName,
+			UserID:     wr.UserID,
+			AuthorType: wr.AuthorType,
+			WebID:      wr.ID,
 		})
 	}
 	return c
@@ -1182,7 +1326,7 @@ func mergeRepliesIntoComment(c session.Comment, webReplies []WebReply) session.C
 // share before, so the old record is kept.
 func updateShareState(critPath string, files []ShareFile, comments []ShareComment, reviewRound int, commentsSent bool) error {
 	return updateReviewFile(critPath, func(cj *session.CritJSON) {
-		cj.LastShareHash = computeShareHash(files, comments)
+		cj.LastShareHash = computeShareHash(files, comments, cj.Responses)
 		if commentsSent {
 			cj.SharedLines = sharedLines(comments)
 		}
@@ -1273,7 +1417,7 @@ func clearShareState(critPath string) error {
 // config. Terminal share/fetch/unpublish cannot authenticate to crit-web behind
 // an SSO reverse proxy — those operations must use the browser UI relay instead.
 func checkProxyAuthCLIAllowed(command string) error {
-	if !loadShareConfig().ProxyAuth {
+	if !config.LoadCurrentConfigOrGlobal().ProxyAuth {
 		return nil
 	}
 	return fmt.Errorf(`%s is unavailable with proxy_auth enabled
@@ -1281,16 +1425,6 @@ func checkProxyAuthCLIAllowed(command string) error {
 Your crit-web instance is behind an SSO reverse proxy. Terminal commands cannot authenticate there — use Crit's browser interface instead
 
 proxy_auth is set in the global crit config (global config only)`, command)
-}
-
-// loadShareConfig loads the merged config.Config from the current directory context.
-// Used by share/fetch/unpublish commands to avoid redundant config parsing.
-func loadShareConfig() config.Config {
-	cfg, err := config.LoadCurrentConfig()
-	if err != nil {
-		return config.Config{}
-	}
-	return cfg
 }
 
 // resolveShareURL resolves the share service URL from flag > env > config > fallback.
