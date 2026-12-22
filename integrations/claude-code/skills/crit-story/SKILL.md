@@ -66,7 +66,7 @@ printed to stdout as JSON on every attempt, success or failure. If rejected:
 
 ## Step 5: Reconnect and wait until Finish Review
 
-**CRITICAL — you MUST run this step after a successful ingest. Do NOT skip it. Do NOT proceed without it.**
+Always do this after a successful ingest: ingest exits without waiting, so this step is the only way you receive the review.
 
 Story ingest opens the review UI and exits — it does **not** wait for the human. Run `crit` **in the background** using `run_in_background: true`:
 
@@ -141,7 +141,7 @@ crit comment --json --file /tmp/replies.json --author 'Claude Code'
 
 ## Step 8: Signal completion and start next round
 
-**CRITICAL — you MUST run this step. Do NOT skip it. Do NOT proceed without it.**
+Without this step the reviewer isn't told that you replied, and you won't receive their next round.
 
 The finish prompt on stdout includes the command to run again — use it to start a new round.
 

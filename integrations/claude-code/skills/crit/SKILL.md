@@ -44,7 +44,7 @@ crit --public-url "https://<machine>.ts.net" --allow-unauthenticated-network --n
 
 ## Step 2: Launch crit and block until review completes
 
-**CRITICAL — you MUST run this step. Do NOT skip it. Do NOT proceed without it.**
+The review happens here: until `crit` completes, you have no feedback to act on.
 
 Run `crit` **in the background** using `run_in_background: true`:
 
@@ -118,7 +118,7 @@ crit comment --json --file /tmp/replies.json --author 'Claude Code'
 
 ## Step 5: Signal completion and start next round
 
-**CRITICAL — you MUST run this step. Do NOT skip it. Do NOT proceed without it.**
+Without this step the reviewer isn't told that you replied, and you won't receive their next round.
 
 The finish prompt on stdout includes the command to run again — use it to start a new round.
 
